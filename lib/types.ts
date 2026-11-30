@@ -29,6 +29,8 @@ export type ViewerItem = {
   sizeBytes?: number;
   sha256?: string;
   provenance?: string;
+  /** Id or path of a stored transcript (VTT/text), when one exists. */
+  transcriptRef?: string;
 };
 
 export type PublicItem = ViewerItem & {

@@ -92,6 +92,7 @@ function applyOptionalMetadata(item: ViewerItem, src: FormData | Record<string, 
   const source = get("source");
   const driveId = get("driveId") || get("drive_id");
   const provenance = get("provenance");
+  const transcriptRef = get("transcriptRef") || get("transcript_ref");
   const sha256 = get("sha256");
   const sizeRaw = get("sizeBytes") || get("size_bytes");
   const statusRaw = (get("media_status") || get("mediaStatus")).toLowerCase();
@@ -103,6 +104,7 @@ function applyOptionalMetadata(item: ViewerItem, src: FormData | Record<string, 
   if (source) item.source = source;
   if (driveId) item.driveId = driveId;
   if (provenance) item.provenance = provenance;
+  if (transcriptRef) item.transcriptRef = transcriptRef;
   if (sha256) item.sha256 = sha256;
   if (sizeRaw && Number.isFinite(Number(sizeRaw))) item.sizeBytes = Number(sizeRaw);
   const tags = parseTags(tagsRaw, src);
