@@ -1,0 +1,12 @@
+node_modules
+.next
+.vercel
+.secrets
+.data
+.env
+.env.local
+.env*.local
+*.tsbuildinfo
+.DS_Store
+npm-debug.log*
+.env*
