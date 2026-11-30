@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 function usage() {
-  process.stderr.write(`Usage: bin/push --title TEXT [--status STATUS] [--source-url URL] [--media FILE] [--media-url URL] [--storage LOCATION] [--origin URL] [--category NAME] [--subcategory NAME] [--code CODE] [--kind clip|still] [--tags a,b] [--source NAME] [--media-status file|link] [--drive-id ID] [--provenance TEXT] [--poster FILE]
+  process.stderr.write(`Usage: bin/push --title TEXT [--status STATUS] [--source-url URL] [--media FILE] [--media-url URL] [--storage LOCATION] [--origin URL] [--category NAME] [--subcategory NAME] [--code CODE] [--kind clip|still] [--tags a,b] [--source NAME] [--media-status file|link] [--drive-id ID] [--provenance TEXT] [--transcript-ref REF] [--poster FILE]
 
 Reads secrets from .secrets/ (gitignored). Never prints secret values.
 `);
@@ -42,6 +42,7 @@ async function main() {
   const mediaStatus = arg("--media-status");
   const driveId = arg("--drive-id");
   const provenance = arg("--provenance");
+  const transcriptRef = arg("--transcript-ref");
   let posterPath = arg("--poster");
 
   const root = path.resolve(__dirname, "..");
@@ -128,6 +129,7 @@ async function main() {
   if (mediaStatus) form.set("media_status", mediaStatus);
   if (driveId) form.set("driveId", driveId);
   if (provenance) form.set("provenance", provenance);
+  if (transcriptRef) form.set("transcriptRef", transcriptRef);
   if (mediaPath && fs.existsSync(path.resolve(mediaPath))) {
     const abs = path.resolve(mediaPath);
     const st = fs.statSync(abs);
