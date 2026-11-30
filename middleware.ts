@@ -1,19 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isValidViewerToken, noIndexHeaders } from "@/lib/auth";
 
+const PUBLIC_PATHS = new Set([
+  "/robots.txt",
+  "/favicon.ico",
+  "/favicon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-512-maskable.png",
+  "/apple-touch-icon.png",
+  "/sw.js",
+]);
+
 function withSecurity(res: NextResponse): NextResponse {
   for (const [k, v] of Object.entries(noIndexHeaders)) res.headers.set(k, v);
   return res;
 }
 
 function deny(status: number, message: string) {
-  return withSecurity(new NextResponse(message, { status, headers: { "content-type": "text/plain; charset=utf-8" } }));
+  return withSecurity(
+    new NextResponse(message, { status, headers: { "content-type": "text/plain; charset=utf-8" } }),
+  );
 }
 
 export function middleware(req: NextRequest) {
   const { pathname, searchParams } = req.nextUrl;
 
-  if (pathname === "/robots.txt" || pathname.startsWith("/_next/") || pathname === "/favicon.ico") {
+  if (pathname.startsWith("/_next/") || PUBLIC_PATHS.has(pathname)) {
     const res = NextResponse.next();
     res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet");
     return res;
@@ -24,6 +37,10 @@ export function middleware(req: NextRequest) {
   }
 
   if (pathname === "/api/items" && req.method === "POST") {
+    return withSecurity(NextResponse.next());
+  }
+
+  if (pathname.startsWith("/api/ingest/") && req.method === "POST") {
     return withSecurity(NextResponse.next());
   }
 
