@@ -1,0 +1,46 @@
+import { NextRequest, NextResponse } from "next/server";
+import { isValidViewerToken, noIndexHeaders } from "@/lib/auth";
+
+function withSecurity(res: NextResponse): NextResponse {
+  for (const [k, v] of Object.entries(noIndexHeaders)) res.headers.set(k, v);
+  return res;
+}
+
+function deny(status: number, message: string) {
+  return withSecurity(new NextResponse(message, { status, headers: { "content-type": "text/plain; charset=utf-8" } }));
+}
+
+export function middleware(req: NextRequest) {
+  const { pathname, searchParams } = req.nextUrl;
+
+  if (pathname === "/robots.txt" || pathname.startsWith("/_next/") || pathname === "/favicon.ico") {
+    const res = NextResponse.next();
+    res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet");
+    return res;
+  }
+
+  if (pathname.startsWith("/api/media/")) {
+    return withSecurity(NextResponse.next());
+  }
+
+  if (pathname === "/api/items" && req.method === "POST") {
+    return withSecurity(NextResponse.next());
+  }
+
+  const parts = pathname.split("/").filter(Boolean);
+  let token: string | null = searchParams.get("token");
+  if (!token && (parts[0] === "v" || parts[0] === "m") && parts[1]) {
+    token = parts[1];
+  }
+
+  if (!isValidViewerToken(token)) {
+    if (pathname.startsWith("/api/")) return deny(401, "Unauthorized");
+    return deny(404, "Not found");
+  }
+
+  return withSecurity(NextResponse.next());
+}
+
+export const config = {
+  matcher: ["/((?!_next/static|_next/image).*)"],
+};
