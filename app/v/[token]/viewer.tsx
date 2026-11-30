@@ -35,6 +35,9 @@ export default function Viewer({ token }: Props) {
   const [previewOn, setPreviewOn] = useState(false);
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [playerQueue, setPlayerQueue] = useState<PublicItem[]>([]);
+  const [pullPx, setPullPx] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const pullStart = useRef<number | null>(null);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
   const lastIdRef = useRef<string | undefined>(undefined);
   const visibleRef = useRef(true);
@@ -286,6 +289,29 @@ export default function Viewer({ token }: Props) {
     }
   };
 
+
+  const onFeedTouchStart = (ev: React.TouchEvent) => {
+    if (tab !== "live" || refreshing) return;
+    const scroller = ev.currentTarget as HTMLElement;
+    if ((scroller.scrollTop || window.scrollY) > 8) return;
+    pullStart.current = ev.touches[0]?.clientY ?? null;
+  };
+  const onFeedTouchMove = (ev: React.TouchEvent) => {
+    if (pullStart.current == null) return;
+    const dy = (ev.touches[0]?.clientY ?? pullStart.current) - pullStart.current;
+    if (dy > 0) setPullPx(Math.min(88, dy));
+  };
+  const onFeedTouchEnd = () => {
+    const should = pullPx > 56 && !refreshing;
+    pullStart.current = null;
+    setPullPx(0);
+    if (!should) return;
+    setRefreshing(true);
+    refreshMedia()
+      .catch(() => undefined)
+      .finally(() => setRefreshing(false));
+  };
+
   return (
     <main className="shell">
       <header className="top">
@@ -311,7 +337,17 @@ export default function Viewer({ token }: Props) {
       {items.length === 0 ? (
         <p className="empty">Waiting for items. New cards appear here as they are pushed.</p>
       ) : tab === "live" ? (
-        <section className="feed">
+        <section
+          className="feed"
+          onTouchStart={onFeedTouchStart}
+          onTouchMove={onFeedTouchMove}
+          onTouchEnd={onFeedTouchEnd}
+        >
+          {pullPx > 0 || refreshing ? (
+            <p className="pull-indicator" style={{ height: Math.max(refreshing ? 36 : pullPx, 0) }}>
+              {refreshing ? "Refreshing…" : pullPx > 56 ? "Release to refresh" : "Pull to refresh"}
+            </p>
+          ) : null}
           {items.map((item) => (
             <article className="card" key={item.id}>
               <MediaCard

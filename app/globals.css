@@ -271,3 +271,12 @@ a { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .player-chrome { transition: none; }
 }
+.pull-indicator {
+  margin: 0 0 0.4rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow: hidden;
+}

@@ -21,10 +21,13 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
   const [paused, setPaused] = useState(false);
   const [t, setT] = useState(0);
   const [d, setD] = useState(0);
+  const [rate, setRate] = useState(1);
   const hideTimer = useRef<number | null>(null);
   const reduced = useRef(false);
   const start = useRef<{ x: number; y: number; at: number } | null>(null);
   const lastTap = useRef(0);
+  const longTimer = useRef<number | null>(null);
+  const longActive = useRef(false);
 
   useEffect(() => {
     reduced.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -40,6 +43,10 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
     showChrome();
     setPaused(false);
     setT(0);
+    setRate(1);
+    if (videoRef.current) videoRef.current.playbackRate = 1;
+    longActive.current = false;
+    if (longTimer.current) window.clearTimeout(longTimer.current);
   }, [currentId, showChrome]);
 
   useEffect(() => {
@@ -81,12 +88,47 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
     showChrome();
   };
 
+  const clearLongPress = (restore = true) => {
+    if (longTimer.current) window.clearTimeout(longTimer.current);
+    longTimer.current = null;
+    if (longActive.current && restore) {
+      const el = videoRef.current;
+      if (el) el.playbackRate = 1;
+      setRate(1);
+    }
+    const was = longActive.current;
+    longActive.current = false;
+    return was;
+  };
+
   const onPointerDown = (ev: React.PointerEvent) => {
     start.current = { x: ev.clientX, y: ev.clientY, at: Date.now() };
+    longActive.current = false;
+    if (longTimer.current) window.clearTimeout(longTimer.current);
+    if (isVideo) {
+      longTimer.current = window.setTimeout(() => {
+        const el = videoRef.current;
+        if (!el) return;
+        longActive.current = true;
+        el.playbackRate = 2;
+        setRate(2);
+        showChrome(false);
+      }, 450);
+    }
+  };
+  const onPointerMove = (ev: React.PointerEvent) => {
+    const s = start.current;
+    if (!s || longActive.current) return;
+    if (Math.abs(ev.clientX - s.x) > 14 || Math.abs(ev.clientY - s.y) > 14) {
+      if (longTimer.current) window.clearTimeout(longTimer.current);
+      longTimer.current = null;
+    }
   };
   const onPointerUp = (ev: React.PointerEvent) => {
+    const wasLong = clearLongPress(true);
     const s = start.current;
     start.current = null;
+    if (wasLong) return;
     if (!s) return;
     const dx = ev.clientX - s.x;
     const dy = ev.clientY - s.y;
@@ -136,7 +178,9 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
       aria-modal="true"
       aria-label={item.title}
       onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={() => { clearLongPress(true); start.current = null; }}
     >
       <div className="player-media-wrap">
         {isVideo ? (
@@ -183,7 +227,7 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
           </div>
         ) : null}
         <div className="player-thumb-zone">
-          <span className="player-hint">{paused ? "Paused" : isVideo ? "Playing" : "Photo"} · swipe for next</span>
+          <span className="player-hint">{rate > 1 ? "2×" : paused ? "Paused" : isVideo ? "Playing" : "Photo"} · hold for 2× · swipe for next</span>
           {isVideo ? (
             <button type="button" className="player-btn" onClick={() => setMuted((m) => !m)} aria-label={muted ? "Unmute" : "Mute"}>
               {muted ? "Muted" : "Sound"}

@@ -34,6 +34,15 @@ function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+function strongEtag(...candidates: Array<string | null | undefined>): string | null {
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const body = String(raw).replace(/^W\//i, "");
+    return body.startsWith('"') ? body : `"${body}"`;
+  }
+  return null;
+}
+
 function isCasConflict(err: unknown): boolean {
   if (err instanceof BlobPreconditionFailedError) return true;
   if (!err || typeof err !== "object") return false;
@@ -88,9 +97,16 @@ async function readBlobLog(b: BlobMod): Promise<LogSnapshot> {
   try {
     const result = await b.get(LOG_PATH, { access: "private", useCache: false });
     if (!result || result.statusCode !== 200 || !result.stream) {
-      return { items: [], etag: result?.blob?.etag ?? null };
+      return { items: [], etag: strongEtag(result?.blob?.etag) };
     }
-    const etag = result.blob.etag || result.headers.get("etag") || null;
+    // get() often returns a weak ETag (W/"..."); ifMatch requires the strong tag from head().
+    let etag = strongEtag(result.blob.etag, result.headers.get("etag"));
+    try {
+      const info = await b.head(LOG_PATH);
+      etag = strongEtag(info.etag) || etag;
+    } catch {
+      /* keep get() etag */
+    }
     const body = await new Response(result.stream).text();
     if (!body) return { items: [], etag };
     const data = JSON.parse(body) as unknown;
