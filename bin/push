@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+
+function usage() {
+  process.stderr.write(`Usage: bin/push --title TEXT [--status STATUS] [--source-url URL] [--media FILE] [--media-url URL] [--storage LOCATION] [--origin URL]
+
+Reads secrets from .secrets/ (gitignored). Never prints secret values.
+`);
+  process.exit(2);
+}
+
+function readSecret(dir, name) {
+  const p = path.join(dir, name);
+  if (!fs.existsSync(p)) return "";
+  return fs.readFileSync(p, "utf8").trim();
+}
+
+function arg(flag) {
+  const i = process.argv.indexOf(flag);
+  if (i === -1 || i === process.argv.length - 1) return "";
+  return process.argv[i + 1];
+}
+
+async function main() {
+  if (process.argv.includes("-h") || process.argv.includes("--help")) usage();
+  const title = arg("--title");
+  if (!title) usage();
+  const status = arg("--status") || "sourced";
+  const sourceUrl = arg("--source-url");
+  const mediaPath = arg("--media");
+  const mediaUrl = arg("--media-url");
+  const storage = arg("--storage");
+
+  const root = path.resolve(__dirname, "..");
+  const secretsDir = path.join(root, ".secrets");
+  const origin = arg("--origin") || readSecret(secretsDir, "VIEWER_ORIGIN") || process.env.VIEWER_ORIGIN;
+  const ingest = readSecret(secretsDir, "INGEST_SECRET") || process.env.INGEST_SECRET;
+  if (!origin) {
+    process.stderr.write("Missing VIEWER_ORIGIN in .secrets or --origin\n");
+    process.exit(1);
+  }
+  if (!ingest) {
+    process.stderr.write("Missing INGEST_SECRET in .secrets\n");
+    process.exit(1);
+  }
+
+  const form = new FormData();
+  form.set("title", title);
+  form.set("status", status);
+  if (sourceUrl) form.set("sourceUrl", sourceUrl);
+  if (storage) form.set("storage", storage);
+  if (mediaUrl) form.set("mediaUrl", mediaUrl);
+  if (mediaPath) {
+    const abs = path.resolve(mediaPath);
+    const buf = fs.readFileSync(abs);
+    const name = path.basename(abs);
+    const ext = path.extname(name).toLowerCase();
+    const type =
+      ext === ".png" ? "image/png" :
+      ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" :
+      ext === ".webp" ? "image/webp" :
+      ext === ".gif" ? "image/gif" :
+      ext === ".mp4" ? "video/mp4" :
+      ext === ".webm" ? "video/webm" :
+      "application/octet-stream";
+    form.set("media", new Blob([buf], { type }), name);
+  }
+
+  const url = origin.replace(/\/$/, "") + "/api/items";
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + ingest },
+    body: form,
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    process.stderr.write(`Push failed: ${res.status}\n`);
+    process.exit(1);
+  }
+  let id = "";
+  let outTitle = title;
+  try {
+    const data = JSON.parse(text);
+    id = data.item && data.item.id ? data.item.id : "";
+    outTitle = (data.item && data.item.title) || title;
+  } catch {
+    /* ignore */
+  }
+  process.stdout.write(`Pushed: ${outTitle}${id ? " (" + id + ")" : ""}\n`);
+}
+
+main().catch((err) => {
+  process.stderr.write(String(err && err.message ? err.message : err) + "\n");
+  process.exit(1);
+});
