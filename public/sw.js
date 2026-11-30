@@ -1,31 +1,71 @@
-const SHELL = "live-viewer-shell-v1";
+const SHELL = "live-viewer-shell-v2";
+const PRECACHE = [
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-512-maskable.png",
+  "/apple-touch-icon.png",
+  "/favicon.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(SHELL).then((cache) => cache.addAll(["/icon-192.png", "/icon-512.png"])).then(() => self.skipWaiting()),
+    (async () => {
+      const cache = await caches.open(SHELL);
+      await Promise.allSettled(PRECACHE.map((url) => cache.add(url)));
+      await self.skipWaiting();
+    })(),
   );
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k)));
+      await self.clients.claim();
+    })(),
+  );
 });
 
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
   if (event.request.method !== "GET") return;
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/m/")) {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Live data and media must always hit the network.
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/m/")
+  ) {
     event.respondWith(fetch(event.request));
     return;
   }
-  if (url.pathname.startsWith("/_next/static/")) {
-    event.respondWith(
-      caches.open(SHELL).then(async (cache) => {
-        const cached = await cache.match(event.request);
-        if (cached) return cached;
+
+  event.respondWith(
+    (async () => {
+      try {
         const res = await fetch(event.request);
-        if (res.ok) cache.put(event.request, res.clone());
+        if (
+          res.ok &&
+          (url.pathname.startsWith("/_next/static/") ||
+            url.pathname.endsWith(".png") ||
+            url.pathname.endsWith("/sw.js"))
+        ) {
+          const cache = await caches.open(SHELL);
+          cache.put(event.request, res.clone());
+        }
         return res;
-      }),
-    );
-  }
+      } catch (err) {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === "navigate") {
+          return new Response(
+            "<!doctype html><title>Offline</title><p>Live viewer is offline. Reopen when you have a connection.</p>",
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        }
+        throw err;
+      }
+    })(),
+  );
 });

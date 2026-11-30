@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 function usage() {
-  process.stderr.write(`Usage: bin/push --title TEXT [--status STATUS] [--source-url URL] [--media FILE] [--media-url URL] [--storage LOCATION] [--origin URL]
+  process.stderr.write(`Usage: bin/push --title TEXT [--status STATUS] [--source-url URL] [--media FILE] [--media-url URL] [--storage LOCATION] [--origin URL] [--category NAME] [--code CODE] [--media-status file|link] [--drive-id ID] [--provenance TEXT] [--poster FILE]
 
 Reads secrets from .secrets/ (gitignored). Never prints secret values.
 `);
@@ -33,6 +33,12 @@ async function main() {
   const mediaPath = arg("--media");
   const mediaUrl = arg("--media-url");
   const storage = arg("--storage");
+  const category = arg("--category");
+  const code = arg("--code");
+  const mediaStatus = arg("--media-status");
+  const driveId = arg("--drive-id");
+  const provenance = arg("--provenance");
+  let posterPath = arg("--poster");
 
   const root = path.resolve(__dirname, "..");
   const secretsDir = path.join(root, ".secrets");
@@ -47,25 +53,98 @@ async function main() {
     process.exit(1);
   }
 
+  function mimeFor(name) {
+    const ext = path.extname(name).toLowerCase();
+    if (ext === ".png") return "image/png";
+    if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+    if (ext === ".webp") return "image/webp";
+    if (ext === ".gif") return "image/gif";
+    if (ext === ".mp4" || ext === ".m4v") return "video/mp4";
+    if (ext === ".webm") return "video/webm";
+    if (ext === ".mov") return "video/quicktime";
+    return "application/octet-stream";
+  }
+
+  // Vercel Hobby request bodies cap at 4.5MB. Files above this go directly to
+  // private Blob storage via a short-lived ingest token, then the item is
+  // registered with a path reference only.
+  const DIRECT_THRESHOLD = 3.5 * 1024 * 1024;
+  let directMediaPath = "";
+  let directMediaType = "";
+  let directMediaName = "";
+  let directId = "";
+
+  if (mediaPath) {
+    const abs = path.resolve(mediaPath);
+    const st = fs.statSync(abs);
+    const name = path.basename(abs);
+    const type = mimeFor(name);
+    if (st.size > DIRECT_THRESHOLD) {
+      const { randomUUID } = require("crypto");
+      const { upload } = await import("@vercel/blob/client");
+      directId = randomUUID();
+      directMediaPath = "viewer/media/" + directId;
+      directMediaType = type;
+      directMediaName = name;
+      const buf = fs.readFileSync(abs);
+      const file = new File([buf], name, { type });
+      await upload(directMediaPath, file, {
+        access: "private",
+        handleUploadUrl: origin.replace(/\/$/, "") + "/api/ingest/upload",
+        headers: { Authorization: "Bearer " + ingest },
+        multipart: st.size > 8 * 1024 * 1024,
+        contentType: type,
+      });
+    }
+  }
+
+  if (mediaPath) {
+    const abs = path.resolve(mediaPath);
+    const type = mimeFor(path.basename(abs));
+    if (!posterPath && type.startsWith("video/")) {
+      const { spawnSync } = require("child_process");
+      const tmp = path.join(require("os").tmpdir(), "poster-" + Date.now() + ".jpg");
+      const ff = spawnSync("ffmpeg", ["-y", "-ss", "0.15", "-i", abs, "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "3", tmp], { encoding: "utf8" });
+      if (ff.status === 0 && fs.existsSync(tmp)) posterPath = tmp;
+    }
+  }
+
   const form = new FormData();
   form.set("title", title);
   form.set("status", status);
   if (sourceUrl) form.set("sourceUrl", sourceUrl);
   if (storage) form.set("storage", storage);
   if (mediaUrl) form.set("mediaUrl", mediaUrl);
-  if (mediaPath) {
+  if (category) form.set("category", category);
+  if (code) form.set("code", code);
+  if (mediaStatus) form.set("media_status", mediaStatus);
+  if (driveId) form.set("driveId", driveId);
+  if (provenance) form.set("provenance", provenance);
+  if (mediaPath && fs.existsSync(path.resolve(mediaPath))) {
+    const abs = path.resolve(mediaPath);
+    const st = fs.statSync(abs);
+    form.set("sizeBytes", String(st.size));
+    const { createHash } = require("crypto");
+    form.set("sha256", createHash("sha256").update(fs.readFileSync(abs)).digest("hex"));
+    if (!mediaStatus) form.set("media_status", "file");
+  } else if (sourceUrl && !mediaPath && !mediaUrl && !directMediaPath) {
+    if (!mediaStatus) form.set("media_status", "link");
+  }
+  if (posterPath && fs.existsSync(path.resolve(posterPath))) {
+    const pabs = path.resolve(posterPath);
+    const buf = fs.readFileSync(pabs);
+    form.set("poster", new Blob([buf], { type: "image/jpeg" }), path.basename(pabs));
+  }
+  if (directMediaPath) {
+    form.set("id", directId);
+    form.set("mediaPath", directMediaPath);
+    form.set("mediaType", directMediaType);
+    form.set("mediaName", directMediaName);
+  } else if (mediaPath) {
     const abs = path.resolve(mediaPath);
     const buf = fs.readFileSync(abs);
     const name = path.basename(abs);
-    const ext = path.extname(name).toLowerCase();
-    const type =
-      ext === ".png" ? "image/png" :
-      ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" :
-      ext === ".webp" ? "image/webp" :
-      ext === ".gif" ? "image/gif" :
-      ext === ".mp4" ? "video/mp4" :
-      ext === ".webm" ? "video/webm" :
-      "application/octet-stream";
+    const type = mimeFor(name);
     form.set("media", new Blob([buf], { type }), name);
   }
 
