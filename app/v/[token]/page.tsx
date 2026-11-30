@@ -12,7 +12,21 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
     title: "Live viewer",
     robots: { index: false, follow: false, nocache: true, noarchive: true, nosnippet: true },
     manifest: `/v/${token}/manifest`,
-    appleWebApp: { capable: true, title: "Live viewer", statusBarStyle: "black-translucent" },
+    icons: {
+      icon: [
+        { url: "/favicon.png", type: "image/png" },
+        { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      ],
+      apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    },
+    appleWebApp: {
+      capable: true,
+      title: "Live viewer",
+      statusBarStyle: "black-translucent",
+    },
+    other: {
+      "mobile-web-app-capable": "yes",
+    },
   };
 }
 

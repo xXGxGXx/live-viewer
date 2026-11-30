@@ -1,20 +1,70 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { PublicItem } from "@/lib/types";
+import { DurableVideo } from "./durable-media";
+import MediaPlayer from "./media-player";
 
 type Props = { token: string };
-
 type Conn = "connecting" | "sse" | "ably" | "polling" | "hidden" | "error";
+type Tab = "live" | "gallery";
+
+const PREVIEW_KEY = "live-viewer:preview3s";
+const TAB_KEY = "live-viewer:tab";
+const REFRESH_MARGIN_MS = 20_000;
+
+function isFile(item: PublicItem): boolean {
+  return item.media_status === "file" || Boolean(item.mediaId);
+}
+
+function isLinkOnly(item: PublicItem): boolean {
+  return item.media_status === "link" || (!item.mediaId && Boolean(item.sourceUrl));
+}
+
+function saveDataOn(): boolean {
+  const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
+  return Boolean(nav.connection?.saveData);
+}
 
 export default function Viewer({ token }: Props) {
   const [items, setItems] = useState<PublicItem[]>([]);
   const [conn, setConn] = useState<Conn>("connecting");
   const [wake, setWake] = useState(false);
   const [mode, setMode] = useState<"sse" | "ably" | "poll">("sse");
+  const [tab, setTab] = useState<Tab>("live");
+  const [previewOn, setPreviewOn] = useState(false);
+  const [playerId, setPlayerId] = useState<string | null>(null);
+  const [playerQueue, setPlayerQueue] = useState<PublicItem[]>([]);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
   const lastIdRef = useRef<string | undefined>(undefined);
   const visibleRef = useRef(true);
+
+  useEffect(() => {
+    try {
+      setPreviewOn(localStorage.getItem(PREVIEW_KEY) === "1");
+      const t = localStorage.getItem(TAB_KEY);
+      if (t === "gallery" || t === "live") setTab(t);
+    } catch {
+      /* private mode */
+    }
+  }, []);
+
+  const persistPreview = (on: boolean) => {
+    setPreviewOn(on);
+    try {
+      localStorage.setItem(PREVIEW_KEY, on ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  };
+  const persistTab = (next: Tab) => {
+    setTab(next);
+    try {
+      localStorage.setItem(TAB_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  };
 
   const merge = useCallback((incoming: PublicItem | PublicItem[]) => {
     const list = Array.isArray(incoming) ? incoming : [incoming];
@@ -27,6 +77,14 @@ export default function Viewer({ token }: Props) {
     });
   }, []);
 
+  const refreshMedia = useCallback(async () => {
+    const res = await fetch(`/api/items?token=${encodeURIComponent(token)}`, { cache: "no-store" });
+    if (!res.ok) throw new Error("media refresh failed");
+    const data = (await res.json()) as { items: PublicItem[] };
+    merge(data.items);
+    return data.items;
+  }, [merge, token]);
+
   const catchUp = useCallback(async () => {
     const after = lastIdRef.current ? `&after=${encodeURIComponent(lastIdRef.current)}` : "";
     const res = await fetch(`/api/items?token=${encodeURIComponent(token)}${after}`, { cache: "no-store" });
@@ -35,6 +93,16 @@ export default function Viewer({ token }: Props) {
     merge(data.items);
     return data;
   }, [merge, token]);
+
+  useEffect(() => {
+    const exps = items.map((i) => i.mediaExpiresAt).filter((n): n is number => typeof n === "number");
+    if (!exps.length) return;
+    const delay = Math.min(...exps) * 1000 - Date.now() - REFRESH_MARGIN_MS;
+    const id = window.setTimeout(() => {
+      refreshMedia().catch(() => undefined);
+    }, Math.max(750, delay));
+    return () => window.clearTimeout(id);
+  }, [items, refreshMedia]);
 
   useEffect(() => {
     let es: EventSource | null = null;
@@ -86,9 +154,6 @@ export default function Viewer({ token }: Props) {
         if (cfg.realtime === "ably") {
           setMode("ably");
           setConn("ably");
-          // Ably key is not present in this build unless ABLY_API_KEY is set
-          // and the client would subscribe here. Fall through to SSE as the
-          // live path when the SDK handshake is not configured.
         }
         startSse();
       } catch {
@@ -101,15 +166,18 @@ export default function Viewer({ token }: Props) {
     const onVis = () => {
       visibleRef.current = document.visibilityState === "visible";
       if (visibleRef.current) {
-        catchUp().catch(() => undefined);
+        refreshMedia().catch(() => catchUp().catch(() => undefined));
         if (!es) startSse();
         if (wake && !wakeRef.current && "wakeLock" in navigator) {
-          navigator.wakeLock.request("screen").then((lock) => {
-            wakeRef.current = lock;
-            lock.addEventListener("release", () => {
-              if (wakeRef.current === lock) wakeRef.current = null;
-            });
-          }).catch(() => undefined);
+          navigator.wakeLock
+            .request("screen")
+            .then((lock) => {
+              wakeRef.current = lock;
+              lock.addEventListener("release", () => {
+                if (wakeRef.current === lock) wakeRef.current = null;
+              });
+            })
+            .catch(() => undefined);
         }
       } else {
         setConn("hidden");
@@ -126,7 +194,7 @@ export default function Viewer({ token }: Props) {
       es = null;
     };
     const onResume = () => {
-      catchUp().catch(() => undefined);
+      refreshMedia().catch(() => catchUp().catch(() => undefined));
       if (visibleRef.current && !es) startSse();
     };
 
@@ -135,7 +203,9 @@ export default function Viewer({ token }: Props) {
     document.addEventListener("resume", onResume);
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => undefined);
+      navigator.serviceWorker
+        .register(`/v/${encodeURIComponent(token)}/sw.js`, { scope: `/v/${token}` })
+        .catch(() => undefined);
     }
 
     return () => {
@@ -147,7 +217,7 @@ export default function Viewer({ token }: Props) {
       document.removeEventListener("resume", onResume);
       wakeRef.current?.release().catch(() => undefined);
     };
-  }, [catchUp, merge, token, wake]);
+  }, [catchUp, merge, refreshMedia, token, wake]);
 
   const toggleWake = async () => {
     if (wake) {
@@ -185,58 +255,251 @@ export default function Viewer({ token }: Props) {
     }
   }, [conn]);
 
+  const fileQueue = useMemo(() => items.filter(isFile), [items]);
+
+  const rails = useMemo(() => {
+    const map = new Map<string, PublicItem[]>();
+    for (const item of items) {
+      const cat = item.category?.trim() || "Ungrouped";
+      const list = map.get(cat) || [];
+      list.push(item);
+      map.set(cat, list);
+    }
+    return [...map.entries()];
+  }, [items]);
+
+  const openItem = (item: PublicItem, queue: PublicItem[]) => {
+    if (isLinkOnly(item) && !isFile(item)) {
+      if (item.sourceUrl) window.open(item.sourceUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (!isFile(item)) return;
+    const q = queue.filter(isFile);
+    setPlayerQueue(q.length ? q : [item]);
+    setPlayerId(item.id);
+  };
+
+  const onMediaKeyDown = (ev: ReactKeyboardEvent, item: PublicItem, queue: PublicItem[]) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      openItem(item, queue);
+    }
+  };
+
   return (
     <main className="shell">
       <header className="top">
         <h1>Live viewer</h1>
         <div className="status-line">{connLabel}{mode === "sse" || mode === "poll" ? "" : ""}</div>
+        <div className="tabs" role="tablist" aria-label="View mode">
+          <button type="button" role="tab" aria-selected={tab === "live"} className={tab === "live" ? "tab on" : "tab"} onClick={() => persistTab("live")}>
+            Live feed
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "gallery"} className={tab === "gallery" ? "tab on" : "tab"} onClick={() => persistTab("gallery")}>
+            Gallery
+          </button>
+        </div>
         <div className="controls">
           <button type="button" aria-pressed={wake} onClick={toggleWake}>
             {wake ? "Wake lock on" : "Keep screen on"}
+          </button>
+          <button type="button" aria-pressed={previewOn} onClick={() => persistPreview(!previewOn)}>
+            {previewOn ? "3s preview on" : "3s preview off"}
           </button>
         </div>
       </header>
       {items.length === 0 ? (
         <p className="empty">Waiting for items. New cards appear here as they are pushed.</p>
-      ) : (
+      ) : tab === "live" ? (
         <section className="feed">
           {items.map((item) => (
             <article className="card" key={item.id}>
-              {item.thumbUrl || (item.mediaUrl && item.mediaType?.startsWith("image/")) ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  className="thumb"
-                  src={item.thumbUrl || item.mediaUrl}
-                  alt={item.title}
-                  loading="lazy"
-                />
-              ) : item.mediaUrl && item.mediaType?.startsWith("video/") ? (
-                <video className="thumb" src={item.mediaUrl} controls preload="metadata" playsInline />
-              ) : item.mediaId ? (
-                <div className="thumb-ph" />
-              ) : null}
-              <div className="body">
-                <p className="title">{item.title}</p>
-                <p className="row">
-                  <span className={`pill ${item.status === "ready" || item.status === "sourced" ? "ok" : ""}`}>
-                    {item.status}
-                  </span>{" "}
-                  <span>{new Date(item.createdAt).toLocaleString()}</span>
-                </p>
-                {item.sourceUrl ? (
-                  <p className="row">
-                    Source:{" "}
-                    <a href={item.sourceUrl} rel="noreferrer">
-                      {item.sourceUrl}
-                    </a>
-                  </p>
-                ) : null}
-                {item.storage ? <p className="row">Stored: {item.storage}</p> : null}
-              </div>
+              <MediaCard
+                item={item}
+                previewOn={previewOn}
+                queue={fileQueue}
+                onOpen={openItem}
+                onKey={onMediaKeyDown}
+                onRefresh={() => refreshMedia().catch(() => undefined)}
+              />
+              <ItemBody item={item} />
             </article>
           ))}
         </section>
+      ) : (
+        <section className="gallery">
+          {rails.map(([category, list]) => (
+            <div className="rail" key={category}>
+              <h2 className="rail-title">{category}</h2>
+              <div className="rail-scroller">
+                {list.map((item) => (
+                  <article className="rail-card" key={item.id}>
+                    <MediaCard
+                      item={item}
+                      previewOn={previewOn}
+                      queue={list.filter(isFile)}
+                      onOpen={openItem}
+                      onKey={onMediaKeyDown}
+                      onRefresh={() => refreshMedia().catch(() => undefined)}
+                    />
+                    <p className="rail-caption">{item.title}</p>
+                    <ItemBadges item={item} />
+                  </article>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
       )}
+      {playerId ? (
+        <MediaPlayer
+          queue={playerQueue}
+          currentId={playerId}
+          onClose={() => setPlayerId(null)}
+          onChange={(id) => setPlayerId(id)}
+          onRefreshItem={() => refreshMedia().catch(() => undefined)}
+        />
+      ) : null}
     </main>
+  );
+}
+
+function ItemBadges({ item }: { item: PublicItem }) {
+  const file = isFile(item);
+  const link = isLinkOnly(item) && !file;
+  return (
+    <p className="row badges">
+      <span className={`pill ${file ? "ok" : ""}`}>{item.status}</span>
+      <span className={`pill ${file ? "file" : link ? "link" : ""}`}>{file ? "File" : link ? "Link only" : "No media"}</span>
+      {item.code ? <span className="pill">{item.code}</span> : null}
+    </p>
+  );
+}
+
+function ItemBody({ item }: { item: PublicItem }) {
+  return (
+    <div className="body">
+      <p className="title">{item.title}</p>
+      <ItemBadges item={item} />
+      <p className="row">
+        <span>{new Date(item.createdAt).toLocaleString()}</span>
+      </p>
+      {item.sourceUrl ? (
+        <p className="row">
+          Source:{" "}
+          <a href={item.sourceUrl} rel="noreferrer">
+            {item.sourceUrl}
+          </a>
+        </p>
+      ) : null}
+      {item.storage ? <p className="row">Stored: {item.storage}</p> : null}
+    </div>
+  );
+}
+
+function MediaCard({
+  item,
+  previewOn,
+  queue,
+  onOpen,
+  onKey,
+  onRefresh,
+}: {
+  item: PublicItem;
+  previewOn: boolean;
+  queue: PublicItem[];
+  onOpen: (item: PublicItem, queue: PublicItem[]) => void;
+  onKey: (ev: ReactKeyboardEvent, item: PublicItem, queue: PublicItem[]) => void;
+  onRefresh: () => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [inView, setInView] = useState(false);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting && entry.intersectionRatio >= 0.6), {
+      threshold: [0, 0.6, 1],
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  const wantsPreview =
+    previewOn &&
+    !saveDataOn() &&
+    inView &&
+    isFile(item) &&
+    Boolean(item.mediaType?.startsWith("video/") && item.mediaUrl);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (!wantsPreview) {
+      el.pause();
+      try {
+        el.currentTime = 0;
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    const stopAt3 = () => {
+      if (el.currentTime >= 3) {
+        el.pause();
+        try {
+          el.currentTime = 0;
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    el.addEventListener("timeupdate", stopAt3);
+    el.play().catch(() => undefined);
+    return () => el.removeEventListener("timeupdate", stopAt3);
+  }, [wantsPreview]);
+
+  const still = item.posterUrl || item.thumbUrl;
+  const canOpen = isFile(item) || isLinkOnly(item);
+  if (!still && !item.mediaUrl && !isLinkOnly(item) && !item.mediaId) {
+    return item.mediaId ? <div className="thumb-ph" /> : null;
+  }
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`media-hit${canOpen ? "" : " disabled"}`}
+      role="button"
+      tabIndex={0}
+      aria-label={isLinkOnly(item) && !isFile(item) ? `Open source for ${item.title}` : `Open ${item.title}`}
+      onClick={() => onOpen(item, queue)}
+      onKeyDown={(ev) => onKey(ev, item, queue)}
+    >
+      {wantsPreview ? (
+        <DurableVideo
+          videoRef={videoRef}
+          className="thumb"
+          src={item.mediaUrl || ""}
+          poster={still}
+          muted
+          playsInline
+          preload="metadata"
+          onErrorRetry={onRefresh}
+        />
+      ) : still ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="thumb" src={still} alt={item.title} loading="lazy" onError={onRefresh} />
+      ) : item.mediaType?.startsWith("video/") && item.mediaUrl ? (
+        <DurableVideo className="thumb" src={item.mediaUrl} muted playsInline preload="metadata" onErrorRetry={onRefresh} />
+      ) : item.mediaUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="thumb" src={item.mediaUrl} alt={item.title} loading="lazy" onError={onRefresh} />
+      ) : isLinkOnly(item) ? (
+        <div className="thumb-ph link-ph">Link only</div>
+      ) : (
+        <div className="thumb-ph" />
+      )}
+    </div>
   );
 }
