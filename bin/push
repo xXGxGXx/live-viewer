@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 function usage() {
-  process.stderr.write(`Usage: bin/push --title TEXT [--status STATUS] [--source-url URL] [--media FILE] [--media-url URL] [--storage LOCATION] [--origin URL] [--category NAME] [--code CODE] [--media-status file|link] [--drive-id ID] [--provenance TEXT] [--poster FILE]
+  process.stderr.write(`Usage: bin/push --title TEXT [--status STATUS] [--source-url URL] [--media FILE] [--media-url URL] [--storage LOCATION] [--origin URL] [--category NAME] [--subcategory NAME] [--code CODE] [--kind clip|still] [--tags a,b] [--source NAME] [--media-status file|link] [--drive-id ID] [--provenance TEXT] [--poster FILE]
 
 Reads secrets from .secrets/ (gitignored). Never prints secret values.
 `);
@@ -34,7 +34,11 @@ async function main() {
   const mediaUrl = arg("--media-url");
   const storage = arg("--storage");
   const category = arg("--category");
+  const subcategory = arg("--subcategory");
   const code = arg("--code");
+  const kind = arg("--kind");
+  const tags = arg("--tags");
+  const source = arg("--source");
   const mediaStatus = arg("--media-status");
   const driveId = arg("--drive-id");
   const provenance = arg("--provenance");
@@ -116,7 +120,11 @@ async function main() {
   if (storage) form.set("storage", storage);
   if (mediaUrl) form.set("mediaUrl", mediaUrl);
   if (category) form.set("category", category);
+  if (subcategory) form.set("subcategory", subcategory);
   if (code) form.set("code", code);
+  if (kind) form.set("kind", kind);
+  if (tags) form.set("tags", tags);
+  if (source) form.set("source", source);
   if (mediaStatus) form.set("media_status", mediaStatus);
   if (driveId) form.set("driveId", driveId);
   if (provenance) form.set("provenance", provenance);
