@@ -5,7 +5,9 @@ import type { PublicItem } from "@/lib/types";
 import { DurableVideo } from "./durable-media";
 import MediaPlayer from "./media-player";
 import { useOverlayHistory } from "./use-overlay-history";
-import { getEndMode, getLastVisit, getPositions, getSeen, haptic, isNewItem, markSeen, setEndModePref, stampLastVisit } from "./prefs";
+import { getEndMode, getFavourites, getLastVisit, getPositions, getSeen, haptic, isNewItem, markSeen, setEndModePref, stampLastVisit, toggleFavourites } from "./prefs";
+import SelectBar from "./select-bar";
+import { SHARE_MAX_BYTES, SHARE_MAX_FILES, canShareFiles, fetchDownloadFile, sleep, triggerDownload } from "./select-actions";
 
 type Props = { token: string };
 type Conn = "connecting" | "sse" | "ably" | "polling" | "hidden" | "error";
@@ -44,7 +46,14 @@ export default function Viewer({ token }: Props) {
   const [playerQueue, setPlayerQueue] = useState<PublicItem[]>([]);
   const [pullPx, setPullPx] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [favourites, setFavourites] = useState<Set<string>>(() => new Set());
+  const [toast, setToast] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [shareOk, setShareOk] = useState(false);
   const pullStart = useRef<number | null>(null);
+  const toastTimer = useRef<number | null>(null);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
   const lastIdRef = useRef<string | undefined>(undefined);
   const visibleRef = useRef(true);
@@ -58,6 +67,8 @@ export default function Viewer({ token }: Props) {
       setLastVisit(getLastVisit());
       setSeen(getSeen());
       setPositions(getPositions());
+      setFavourites(getFavourites());
+      setShareOk(canShareFiles());
     } catch {
       /* private mode */
     }
@@ -280,7 +291,55 @@ export default function Viewer({ token }: Props) {
   }, [conn]);
 
   const fileQueue = useMemo(() => items.filter(isFile), [items]);
-  const { open: openOverlay, change: changeOverlay, close: closeOverlay } = useOverlayHistory(playerId, setPlayerId);
+  const { open: openOverlay, change: changeOverlay, close: closeOverlay, openSelect, closeSelect } = useOverlayHistory(
+    playerId,
+    setPlayerId,
+    selecting,
+    setSelecting,
+  );
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3800);
+  }, []);
+
+  const enterSelect = useCallback((ids?: string[]) => {
+    if (ids && ids.length) setSelected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.add(id));
+      return next;
+    });
+    openSelect();
+  }, [openSelect]);
+
+  const exitSelect = useCallback(() => {
+    setSelected(new Set());
+    closeSelect();
+  }, [closeSelect]);
+
+  const toggleSelected = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        exitSelect();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting, exitSelect]);
+
+  const currentTabItems = tab === "live" ? items : items;
 
   const rails = useMemo(() => {
     const map = new Map<string, PublicItem[]>();
@@ -295,7 +354,85 @@ export default function Viewer({ token }: Props) {
 
   const galleryQueue = useMemo(() => rails.flatMap(([, list]) => list.filter(isFile)), [rails]);
 
+  const selectedItems = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected]);
+
+  const runBusy = async (fn: () => Promise<string>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      showToast(await fn());
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDownloadSelected = () =>
+    runBusy(async () => {
+      const files = selectedItems.filter(isFile);
+      const links = selectedItems.filter((item) => isLinkOnly(item) && !isFile(item));
+      let ok = 0;
+      const failed: string[] = [];
+      for (const item of files) {
+        const result = await fetchDownloadFile(token, item.id, item.mediaName || item.code || item.id);
+        if (result.ok) {
+          triggerDownload(result.file);
+          ok += 1;
+          await sleep(350);
+        } else if (result.skipped) {
+          links.push(item);
+        } else {
+          failed.push(item.code || item.title);
+        }
+      }
+      const bits = [`Downloaded ${ok} file${ok === 1 ? "" : "s"}`];
+      if (links.length) bits.push(`skipped ${links.length} link-only`);
+      if (failed.length) bits.push(`failed ${failed.length}`);
+      return bits.join(" · ");
+    });
+
+  const onShareSelected = () =>
+    runBusy(async () => {
+      const files = selectedItems.filter(isFile);
+      const links = selectedItems.filter((item) => isLinkOnly(item) && !isFile(item));
+      if (files.length === 0) return links.length ? "Nothing to share — selection is link-only." : "Nothing to share.";
+      if (files.length > SHARE_MAX_FILES) return `Share/Save is limited to ${SHARE_MAX_FILES} files. Select fewer, or Download instead.`;
+      const known = files.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
+      if (known > SHARE_MAX_BYTES) return "Selection is too large to Share/Save here. Use Download instead.";
+      const blobs: File[] = [];
+      for (const item of files) {
+        const result = await fetchDownloadFile(token, item.id, item.mediaName || item.code || item.id);
+        if (result.ok) blobs.push(result.file);
+      }
+      if (!blobs.length) return "Could not prepare files to share.";
+      if (!navigator.canShare?.({ files: blobs })) return "This browser cannot share these files. Use Download instead.";
+      await navigator.share({ files: blobs, title: "Live viewer" });
+      const note = links.length ? ` · skipped ${links.length} link-only` : "";
+      return `Shared ${blobs.length} file${blobs.length === 1 ? "" : "s"}${note}`;
+    });
+
+  const postQueue = async (queue: "sourcing" | "canva") => {
+    const ids = selectedItems.map((item) => item.id);
+    const res = await fetch(`/api/queues/${queue}?token=${encodeURIComponent(token)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    const data = (await res.json()) as { queued?: number; alreadyQueued?: number; unknown?: number; skipped?: number; error?: string };
+    if (!res.ok) throw new Error(data.error || `Queue failed (${res.status})`);
+    const bits = [`Queued ${data.queued ?? 0} for ${queue === "canva" ? "Canva" : "sourcing"}`];
+    if (data.alreadyQueued) bits.push(`${data.alreadyQueued} already in queue`);
+    if (data.unknown) bits.push(`${data.unknown} unknown`);
+    if (data.skipped) bits.push(`${data.skipped} skipped`);
+    return bits.join(" · ");
+  };
+
   const openItem = (item: PublicItem, queue: PublicItem[]) => {
+    if (selecting) {
+      toggleSelected(item.id);
+      return;
+    }
     if (isLinkOnly(item) && !isFile(item)) {
       if (item.sourceUrl) window.open(item.sourceUrl, "_blank", "noopener,noreferrer");
       return;
@@ -317,7 +454,7 @@ export default function Viewer({ token }: Props) {
 
 
   const onFeedTouchStart = (ev: React.TouchEvent) => {
-    if (tab !== "live" || refreshing) return;
+    if (tab !== "live" || refreshing || selecting) return;
     const scroller = ev.currentTarget as HTMLElement;
     if ((scroller.scrollTop || window.scrollY) > 8) return;
     pullStart.current = ev.touches[0]?.clientY ?? null;
@@ -340,7 +477,7 @@ export default function Viewer({ token }: Props) {
   };
 
   return (
-    <main className="shell">
+    <main className={`shell${selecting ? " is-selecting" : ""}`}>
       <header className="top">
         <h1>Live viewer</h1>
         <div className="status-line">{connLabel}{mode === "sse" || mode === "poll" ? "" : ""}</div>
@@ -370,6 +507,13 @@ export default function Viewer({ token }: Props) {
           >
             {endMode === "loop" ? "Loop clips" : "Auto-advance"}
           </button>
+          <button
+            type="button"
+            aria-pressed={selecting}
+            onClick={() => (selecting ? exitSelect() : enterSelect())}
+          >
+            {selecting ? "Cancel select" : "Select"}
+          </button>
         </div>
       </header>
       {items.length === 0 ? (
@@ -387,10 +531,10 @@ export default function Viewer({ token }: Props) {
             </p>
           ) : null}
           {items.map((item) => (
-            <article className="card" key={item.id}>
+            <article className={`card${selected.has(item.id) ? " is-selected" : ""}`} key={item.id}>
               <MediaCard
                 item={item}
-                previewOn={previewOn}
+                previewOn={previewOn && !selecting}
                 queue={fileQueue}
                 onOpen={openItem}
                 onKey={onMediaKeyDown}
@@ -400,6 +544,10 @@ export default function Viewer({ token }: Props) {
                 }}
                 progress={positions[item.id]}
                 failed={failedIds.has(item.id)}
+                selecting={selecting}
+                selected={selected.has(item.id)}
+                favourite={favourites.has(item.id)}
+                onLongSelect={() => enterSelect([item.id])}
               />
               <ItemBody item={item} isNew={isNewItem(item.createdAt, item.id, lastVisit, seen)} />
             </article>
@@ -409,13 +557,22 @@ export default function Viewer({ token }: Props) {
         <section className="gallery">
           {rails.map(([category, list]) => (
             <div className="rail" key={category}>
-              <h2 className="rail-title">{category}</h2>
+              <div className="rail-head">
+                <h2 className="rail-title">{category}</h2>
+                <button
+                  type="button"
+                  className="rail-select"
+                  onClick={() => enterSelect(list.map((item) => item.id))}
+                >
+                  Select
+                </button>
+              </div>
               <div className="rail-scroller">
                 {list.map((item) => (
-                  <article className="rail-card" key={item.id}>
+                  <article className={`rail-card${selected.has(item.id) ? " is-selected" : ""}`} key={item.id}>
                     <MediaCard
                       item={item}
-                      previewOn={previewOn}
+                      previewOn={previewOn && !selecting}
                       queue={galleryQueue}
                       onOpen={openItem}
                       onKey={onMediaKeyDown}
@@ -425,6 +582,10 @@ export default function Viewer({ token }: Props) {
                       }}
                       progress={positions[item.id]}
                       failed={failedIds.has(item.id)}
+                      selecting={selecting}
+                      selected={selected.has(item.id)}
+                      favourite={favourites.has(item.id)}
+                      onLongSelect={() => enterSelect([item.id])}
                     />
                     <p className="rail-caption">{item.title}</p>
                     <ItemBadges item={item} isNew={isNewItem(item.createdAt, item.id, lastVisit, seen)} />
@@ -435,6 +596,27 @@ export default function Viewer({ token }: Props) {
           ))}
         </section>
       )}
+      {selecting ? (
+        <SelectBar
+          count={selected.size}
+          busy={busy}
+          canShare={shareOk}
+          onSelectAll={() => setSelected(new Set(currentTabItems.map((item) => item.id)))}
+          onClear={() => setSelected(new Set())}
+          onDone={exitSelect}
+          onDownload={onDownloadSelected}
+          onShare={onShareSelected}
+          onSourcing={() => runBusy(() => postQueue("sourcing"))}
+          onCanva={() => runBusy(() => postQueue("canva"))}
+          onFavourite={() => {
+            const next = toggleFavourites([...selected]);
+            setFavourites(new Set(next));
+            const allIn = selectedItems.length > 0 && selectedItems.every((item) => next.has(item.id));
+            showToast(allIn ? `Favourited ${selected.size}` : `Removed ${selected.size} from favourites`);
+          }}
+        />
+      ) : null}
+      {toast ? <div className="toast" role="status">{toast}</div> : null}
       {playerId ? (
         <MediaPlayer
           queue={playerQueue}
@@ -498,6 +680,10 @@ function MediaCard({
   onRefresh,
   progress,
   failed,
+  selecting,
+  selected,
+  favourite,
+  onLongSelect,
 }: {
   item: PublicItem;
   previewOn: boolean;
@@ -507,10 +693,17 @@ function MediaCard({
   onRefresh: () => void;
   progress?: { t: number; d: number };
   failed?: boolean;
+  selecting?: boolean;
+  selected?: boolean;
+  favourite?: boolean;
+  onLongSelect?: () => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [inView, setInView] = useState(false);
+  const longTimer = useRef<number | null>(null);
+  const longStart = useRef<{ x: number; y: number } | null>(null);
+  const longFired = useRef(false);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -521,6 +714,37 @@ function MediaCard({
     io.observe(el);
     return () => io.disconnect();
   }, []);
+
+  const clearLong = () => {
+    if (longTimer.current) window.clearTimeout(longTimer.current);
+    longTimer.current = null;
+    longStart.current = null;
+  };
+
+  const onCardPointerDown = (ev: React.PointerEvent) => {
+    if (selecting) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    longFired.current = false;
+    longStart.current = { x: ev.clientX, y: ev.clientY };
+    const cancel = () => clearLong();
+    const scroller = ev.currentTarget.closest(".feed, .rail-scroller, .gallery");
+    scroller?.addEventListener("scroll", cancel, { once: true, capture: true });
+    window.addEventListener("scroll", cancel, { once: true, capture: true });
+    longTimer.current = window.setTimeout(() => {
+      longTimer.current = null;
+      longFired.current = true;
+      haptic(18);
+      onLongSelect?.();
+    }, 450);
+  };
+
+  const onCardPointerMove = (ev: React.PointerEvent) => {
+    const start = longStart.current;
+    if (!start || !longTimer.current) return;
+    if (Math.abs(ev.clientX - start.x) > 12 || Math.abs(ev.clientY - start.y) > 12) clearLong();
+  };
+
+  const onCardPointerUp = () => clearLong();
 
   const wantsPreview =
     previewOn &&
@@ -566,11 +790,24 @@ function MediaCard({
     <>
     <div
       ref={wrapRef}
-      className={`media-hit${canOpen ? "" : " disabled"}`}
+      className={`media-hit${canOpen ? "" : " disabled"}${selected ? " is-selected" : ""}`}
       role="button"
       tabIndex={0}
-      aria-label={isLinkOnly(item) && !isFile(item) ? `Open source for ${item.title}` : `Open ${item.title}`}
-      onClick={() => onOpen(item, queue)}
+      aria-label={selecting ? `${selected ? "Deselect" : "Select"} ${item.title}` : (isLinkOnly(item) && !isFile(item) ? `Open source for ${item.title}` : `Open ${item.title}`)}
+      aria-pressed={selecting ? Boolean(selected) : undefined}
+      onPointerDown={onCardPointerDown}
+      onPointerMove={onCardPointerMove}
+      onPointerUp={onCardPointerUp}
+      onPointerCancel={onCardPointerUp}
+      onClick={(ev) => {
+        if (longFired.current) {
+          longFired.current = false;
+          ev.preventDefault();
+          ev.stopPropagation();
+          return;
+        }
+        onOpen(item, queue);
+      }}
       onKeyDown={(ev) => onKey(ev, item, queue)}
     >
       {wantsPreview ? (
@@ -597,6 +834,8 @@ function MediaCard({
       ) : (
         <div className="thumb-ph" />
       )}
+      {favourite ? <span className="fav-mark" aria-label="Favourited">♥</span> : null}
+      {selected ? <span className="check-mark" aria-hidden="true">✓</span> : null}
       {failed ? (
         <div className="retry-overlay">
           <button
