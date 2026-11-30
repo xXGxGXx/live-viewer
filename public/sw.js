@@ -1,4 +1,4 @@
-const SHELL = "live-viewer-shell-v3";
+const SHELL = "live-viewer-shell-v4";
 const POSTERS = "live-viewer-posters-v1";
 const PRECACHE = [
   "/icon-192.png",
@@ -22,7 +22,8 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k)));
+      const keep = new Set([SHELL, POSTERS]);
+      await Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k)));
       await self.clients.claim();
     })(),
   );
