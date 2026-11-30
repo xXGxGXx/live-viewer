@@ -1,12 +1,20 @@
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
+import { BlobPreconditionFailedError } from "@vercel/blob";
 import { ViewerItem } from "./types";
 
 const LOG_PATH = "viewer/events.json";
 const MEDIA_PREFIX = "viewer/media/";
+const ITEM_PREFIX = "viewer/events/items/";
 const LOCAL_DIR = path.join(process.cwd(), ".data");
+const MAX_CAS_ATTEMPTS = 16;
 
 type BlobMod = typeof import("@vercel/blob");
+
+type LogSnapshot = {
+  items: ViewerItem[];
+  etag: string | null;
+};
 
 async function blob(): Promise<BlobMod | null> {
   const configured = Boolean(
@@ -20,6 +28,35 @@ async function blob(): Promise<BlobMod | null> {
   } catch {
     return null;
   }
+}
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function isCasConflict(err: unknown): boolean {
+  if (err instanceof BlobPreconditionFailedError) return true;
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { name?: string; message?: string; status?: number; statusCode?: number; code?: string | number; constructor?: { name?: string } };
+  const name = `${rec.name || ""} ${rec.constructor?.name || ""}`;
+  const msg = rec.message || String(err);
+  const status = rec.status ?? rec.statusCode ?? rec.code;
+  if (status === 412 || status === "412") return true;
+  return (
+    name.includes("PreconditionFailed") ||
+    /precondition|already exists|cannot overwrite|not allowed to overwrite|status code 412|\b412\b/i.test(msg)
+  );
+}
+
+function newestFirst(items: ViewerItem[]): ViewerItem[] {
+  return items.slice().sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1));
+}
+
+function mergeById(existing: ViewerItem[], incoming: ViewerItem[]): ViewerItem[] {
+  const map = new Map<string, ViewerItem>();
+  for (const item of existing) map.set(item.id, item);
+  for (const item of incoming) map.set(item.id, item);
+  return newestFirst([...map.values()]);
 }
 
 async function readLocalLog(): Promise<ViewerItem[]> {
@@ -37,23 +74,53 @@ async function writeLocalLog(items: ViewerItem[]): Promise<void> {
   await writeFile(path.join(LOCAL_DIR, "events.json"), JSON.stringify(items, null, 2));
 }
 
-async function readBlobLog(b: BlobMod): Promise<ViewerItem[]> {
+let localTail: Promise<unknown> = Promise.resolve();
+function withLocalLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = localTail.then(fn, fn);
+  localTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function readBlobLog(b: BlobMod): Promise<LogSnapshot> {
   try {
-    const result = await b.get(LOG_PATH, { access: "private" });
-    if (!result || !result.stream) return [];
+    const result = await b.get(LOG_PATH, { access: "private", useCache: false });
+    if (!result || result.statusCode !== 200 || !result.stream) {
+      return { items: [], etag: result?.blob?.etag ?? null };
+    }
+    const etag = result.blob.etag || result.headers.get("etag") || null;
     const body = await new Response(result.stream).text();
-    if (!body) return [];
+    if (!body) return { items: [], etag };
     const data = JSON.parse(body) as unknown;
-    return Array.isArray(data) ? (data as ViewerItem[]) : [];
+    const items = Array.isArray(data) ? (data as ViewerItem[]) : [];
+    return { items, etag };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("404") || msg.toLowerCase().includes("not found")) return [];
-    return [];
+    if (msg.includes("404") || msg.toLowerCase().includes("not found")) return { items: [], etag: null };
+    throw err;
   }
 }
 
-async function writeBlobLog(b: BlobMod, items: ViewerItem[]): Promise<void> {
-  await b.put(LOG_PATH, JSON.stringify(items), {
+async function writeBlobLog(b: BlobMod, items: ViewerItem[], etag: string | null): Promise<void> {
+  const body = JSON.stringify(items);
+  const base = {
+    access: "private" as const,
+    addRandomSuffix: false,
+    contentType: "application/json",
+    cacheControlMaxAge: 0,
+  };
+  if (etag) {
+    await b.put(LOG_PATH, body, { ...base, ifMatch: etag });
+    return;
+  }
+  // First write (or missing etag): only succeed if the object does not already exist.
+  await b.put(LOG_PATH, body, { ...base, allowOverwrite: false });
+}
+
+async function writeItemRecord(b: BlobMod, item: ViewerItem): Promise<void> {
+  await b.put(`${ITEM_PREFIX}${item.id}.json`, JSON.stringify(item), {
     access: "private",
     addRandomSuffix: false,
     allowOverwrite: true,
@@ -62,24 +129,135 @@ async function writeBlobLog(b: BlobMod, items: ViewerItem[]): Promise<void> {
   });
 }
 
+async function listItemRecords(b: BlobMod): Promise<ViewerItem[]> {
+  const found: ViewerItem[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await b.list({ prefix: ITEM_PREFIX, cursor, limit: 1000 });
+    for (const blobInfo of page.blobs) {
+      try {
+        const result = await b.get(blobInfo.pathname, { access: "private", useCache: false });
+        if (!result || result.statusCode !== 200 || !result.stream) continue;
+        const data = JSON.parse(await new Response(result.stream).text()) as ViewerItem;
+        if (data && typeof data.id === "string") found.push(data);
+      } catch {
+        /* skip a corrupt record; the assembled log is still used */
+      }
+    }
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  return found;
+}
+
+async function deleteItemRecords(b: BlobMod): Promise<void> {
+  const paths: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await b.list({ prefix: ITEM_PREFIX, cursor, limit: 1000 });
+    for (const blobInfo of page.blobs) paths.push(blobInfo.pathname);
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  if (paths.length) await b.del(paths);
+}
+
+async function unionLog(b: BlobMod, logItems: ViewerItem[]): Promise<ViewerItem[]> {
+  try {
+    const records = await listItemRecords(b);
+    if (records.length === 0) return newestFirst(logItems);
+    return mergeById(logItems, records);
+  } catch {
+    return newestFirst(logItems);
+  }
+}
+
 export async function loadItems(): Promise<ViewerItem[]> {
   const b = await blob();
-  if (b) return readBlobLog(b);
-  return readLocalLog();
+  if (!b) return readLocalLog();
+  const { items } = await readBlobLog(b);
+  return unionLog(b, items);
 }
 
 export async function appendItem(item: ViewerItem): Promise<ViewerItem[]> {
-  const items = await loadItems();
-  const next = [item, ...items.filter((x) => x.id !== item.id)];
   const b = await blob();
-  if (b) await writeBlobLog(b, next);
-  else await writeLocalLog(next);
-  return next;
+  if (!b) {
+    return withLocalLock(async () => {
+      const items = await readLocalLog();
+      const next = mergeById(items, [item]);
+      await writeLocalLog(next);
+      return next;
+    });
+  }
+
+  // Durable per-item record so a lost events.json write can still be recovered
+  // even if list() or a CAS write lags.
+  await writeItemRecord(b, item);
+
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+    try {
+      // CAS only on the assembled log + this item. Do not list() here:
+      // Blob list can lag and would hide concurrent records from a stale snapshot
+      // if the write also lost a compare-and-swap.
+      const snapshot = await readBlobLog(b);
+      const next = mergeById(snapshot.items, [item]);
+      await writeBlobLog(b, next, snapshot.etag);
+      const verify = await readBlobLog(b);
+      if (verify.items.some((x) => x.id === item.id)) {
+        return mergeById(verify.items, [item]);
+      }
+      lastErr = new Error("appendItem verify missed item after write");
+    } catch (err) {
+      if (isCasConflict(err)) {
+        lastErr = err;
+      } else {
+        throw err;
+      }
+    }
+    const backoff = 25 * 2 ** Math.min(attempt, 6) + Math.floor(Math.random() * 40);
+    await sleep(backoff);
+  }
+  // Item record was written first; recover rather than 500 if the union contains it.
+  const recovered = await unionLog(b, (await readBlobLog(b)).items);
+  if (recovered.some((x) => x.id === item.id)) return recovered;
+  throw new Error(`appendItem failed after ${MAX_CAS_ATTEMPTS} CAS attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
+}
+
+export async function replaceItems(next: ViewerItem[]): Promise<ViewerItem[]> {
+  const items = newestFirst(next);
+  const b = await blob();
+  if (!b) {
+    return withLocalLock(async () => {
+      await writeLocalLog(items);
+      return items;
+    });
+  }
+
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+    try {
+      const snapshot = await readBlobLog(b);
+      await writeBlobLog(b, items, snapshot.etag);
+      if (items.length === 0) {
+        await deleteItemRecords(b);
+      } else {
+        await Promise.all(items.map((item) => writeItemRecord(b, item)));
+      }
+      return items;
+    } catch (err) {
+      if (isCasConflict(err)) {
+        lastErr = err;
+        await sleep(25 * 2 ** Math.min(attempt, 6) + Math.floor(Math.random() * 40));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`replaceItems failed after ${MAX_CAS_ATTEMPTS} CAS attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
 }
 
 export async function itemsAfter(afterId?: string | null): Promise<ViewerItem[]> {
   const items = await loadItems();
-  if (!afterId) return items.slice().reverse(); // chronological for catch-up
+  if (!afterId) return items.slice().reverse();
   const idx = items.findIndex((x) => x.id === afterId);
   if (idx === -1) return items.slice().reverse();
   return items.slice(0, idx).slice().reverse();
@@ -107,11 +285,30 @@ export async function saveMedia(id: string, data: Buffer, contentType: string, f
   return `file:${filePath}`;
 }
 
+export async function mediaExists(id: string): Promise<boolean> {
+  const b = await blob();
+  if (b) {
+    try {
+      const info = await b.head(`${MEDIA_PREFIX}${id}`);
+      return Boolean(info);
+    } catch {
+      return false;
+    }
+  }
+  const dir = path.join(LOCAL_DIR, "media");
+  try {
+    await readFile(path.join(dir, `${id}.meta.json`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadMedia(id: string): Promise<{ data: Buffer; contentType: string; filename?: string } | null> {
   const b = await blob();
   if (b) {
     try {
-      const result = await b.get(`${MEDIA_PREFIX}${id}`, { access: "private" });
+      const result = await b.get(`${MEDIA_PREFIX}${id}`, { access: "private", useCache: false });
       if (!result || !result.stream) return null;
       const buf = Buffer.from(await new Response(result.stream).arrayBuffer());
       const contentType = result.blob.contentType || "application/octet-stream";
@@ -119,7 +316,6 @@ export async function loadMedia(id: string): Promise<{ data: Buffer; contentType
     } catch {
       return null;
     }
-    return null;
   }
   const dir = path.join(LOCAL_DIR, "media");
   try {

@@ -6,7 +6,11 @@ function secret(): string {
   return s;
 }
 
-export const DEFAULT_TTL_SECONDS = Number(process.env.MEDIA_URL_TTL_SECONDS || "120");
+// Floor at 15 minutes so a stale short env value cannot 403 mid-session.
+// Longer explicit values (e.g. 1800) are still honored.
+const requestedTtl = Number(process.env.MEDIA_URL_TTL_SECONDS || "900");
+export const DEFAULT_TTL_SECONDS = Number.isFinite(requestedTtl) ? Math.max(900, requestedTtl) : 900;
+
 
 export function signMedia(id: string, exp: number): string {
   return createHmac("sha256", secret()).update(`${id}.${exp}`).digest("base64url");
