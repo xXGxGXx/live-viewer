@@ -4,6 +4,8 @@ import { useEffect, useRef, type RefObject } from "react";
 
 type Props = {
   src: string;
+  mediaKey?: string;
+  startTime?: number;
   className?: string;
   poster?: string;
   muted?: boolean;
@@ -12,7 +14,9 @@ type Props = {
   loop?: boolean;
   preload?: "none" | "metadata" | "auto";
   onErrorRetry?: () => void;
+  onFatalError?: () => void;
   onTimeUpdate?: (current: number, duration: number) => void;
+  onEnded?: () => void;
   onPlay?: () => void;
   onPause?: () => void;
   videoRef?: RefObject<HTMLVideoElement | null>;
@@ -20,6 +24,8 @@ type Props = {
 
 export function DurableVideo({
   src,
+  mediaKey,
+  startTime = 0,
   className,
   poster,
   muted,
@@ -28,7 +34,9 @@ export function DurableVideo({
   loop,
   preload = "metadata",
   onErrorRetry,
+  onFatalError,
   onTimeUpdate,
+  onEnded,
   onPlay,
   onPause,
   videoRef,
@@ -36,33 +44,38 @@ export function DurableVideo({
   const fallback = useRef<HTMLVideoElement>(null);
   const ref = videoRef ?? fallback;
   const prevSrc = useRef<string | undefined>(undefined);
+  const prevKey = useRef<string | undefined>(undefined);
   const retriedFor = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const el = ref.current;
     if (!el || !src) return;
-    if (prevSrc.current === src) return;
-    const hadSrc = Boolean(prevSrc.current);
-    const t = el.currentTime || 0;
-    const wasPaused = hadSrc ? el.paused : !autoPlay;
+    const key = mediaKey || src;
+    const sameItem = prevKey.current === key;
+    if (prevSrc.current === src && sameItem) return;
+    const preserve = sameItem && Boolean(prevSrc.current);
+    const resume = preserve ? el.currentTime || 0 : startTime > 0.25 ? startTime : 0;
+    const wasPaused = preserve ? el.paused : !autoPlay;
     prevSrc.current = src;
-    if (!hadSrc) {
-      if (el.src !== src) el.src = src;
-      return;
-    }
+    prevKey.current = key;
+    retriedFor.current = undefined;
     const onMeta = () => {
       try {
-        if (t > 0 && Number.isFinite(t)) el.currentTime = t;
+        if (resume > 0 && Number.isFinite(resume)) el.currentTime = resume;
       } catch {
         /* ignore seek errors on short clips */
       }
       if (!wasPaused) el.play().catch(() => undefined);
     };
     el.addEventListener("loadedmetadata", onMeta, { once: true });
-    el.src = src;
-    el.load();
+    if (el.src !== src) {
+      el.src = src;
+      el.load();
+    } else if (resume > 0 && el.readyState >= 1) {
+      onMeta();
+    }
     return () => el.removeEventListener("loadedmetadata", onMeta);
-  }, [src, ref, autoPlay]);
+  }, [src, mediaKey, startTime, ref, autoPlay]);
 
   return (
     <video
@@ -76,7 +89,10 @@ export function DurableVideo({
       preload={preload}
       src={src}
       onError={() => {
-        if (retriedFor.current === src) return;
+        if (retriedFor.current === src) {
+          onFatalError?.();
+          return;
+        }
         retriedFor.current = src;
         onErrorRetry?.();
       }}
@@ -84,6 +100,7 @@ export function DurableVideo({
         const v = ev.currentTarget;
         onTimeUpdate?.(v.currentTime, v.duration || 0);
       }}
+      onEnded={onEnded}
       onPlay={onPlay}
       onPause={onPause}
     />
