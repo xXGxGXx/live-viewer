@@ -1,4 +1,5 @@
-const SHELL = "live-viewer-shell-v2";
+const SHELL = "live-viewer-shell-v3";
+const POSTERS = "live-viewer-posters-v1";
 const PRECACHE = [
   "/icon-192.png",
   "/icon-512.png",
@@ -32,7 +33,23 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Live data and media must always hit the network.
+  // Posters are cache-first under a query-stripped key so expired signatures still paint.
+  if (url.pathname.startsWith("/api/media/") && url.pathname.includes("-poster")) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(POSTERS);
+        const key = new Request(url.origin + url.pathname, { method: "GET" });
+        const cached = await cache.match(key);
+        if (cached) return cached;
+        const res = await fetch(event.request);
+        if (res.ok) cache.put(key, res.clone());
+        return res;
+      })(),
+    );
+    return;
+  }
+
+  // Live data and clip media must always hit the network.
   if (
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/m/")

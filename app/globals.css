@@ -189,12 +189,32 @@ a { color: var(--accent); }
   z-index: 80;
   background: #000;
   color: #fff;
-  touch-action: pan-y;
+  touch-action: none;
   pointer-events: auto;
 }
-.player-media-wrap {
+.player-media-wrap, .player-viewport {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+  background: #000;
+  touch-action: none;
+}
+.player-slider {
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 300%;
+  height: 100%;
+  display: flex;
+  will-change: transform;
+}
+.player-slider.animate {
+  transition: transform 0.32s ease;
+}
+.player-slide {
+  flex: 0 0 33.333%;
+  width: 33.333%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -208,8 +228,10 @@ a { color: var(--accent); }
   object-fit: contain;
   background: #000;
   pointer-events: auto;
-  touch-action: manipulation;
+  touch-action: none;
 }
+.peek-media { opacity: 0.92; }
+.peek-empty { background: #000; }
 .player-chrome {
   position: absolute;
   left: 0;
@@ -270,6 +292,7 @@ a { color: var(--accent); }
 .player-hint { color: #b8b8b8; font-size: 0.75rem; }
 @media (prefers-reduced-motion: reduce) {
   .player-chrome { transition: none; }
+  .player-slider.animate { transition: none; }
 }
 .pull-indicator {
   margin: 0 0 0.4rem;
@@ -278,5 +301,47 @@ a { color: var(--accent); }
   justify-content: center;
   color: var(--muted);
   font-size: 0.8rem;
+  overflow: hidden;
+}
+
+.watch-bar {
+  height: 3px;
+  background: var(--line);
+  width: 100%;
+}
+.watch-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.pill.new { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.media-hit { position: relative; }
+.retry-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,0.45);
+  z-index: 2;
+  pointer-events: auto;
+}
+.player-retry {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 83;
+  pointer-events: auto;
+  background: rgba(0,0,0,0.35);
+}
+
+.preload-next {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
   overflow: hidden;
 }

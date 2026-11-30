@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import type { PublicItem } from "@/lib/types";
 import { DurableVideo } from "./durable-media";
 import MediaPlayer from "./media-player";
+import { useOverlayHistory } from "./use-overlay-history";
+import { getEndMode, getLastVisit, getPositions, getSeen, haptic, isNewItem, markSeen, setEndModePref, stampLastVisit } from "./prefs";
 
 type Props = { token: string };
 type Conn = "connecting" | "sse" | "ably" | "polling" | "hidden" | "error";
@@ -33,6 +35,11 @@ export default function Viewer({ token }: Props) {
   const [mode, setMode] = useState<"sse" | "ably" | "poll">("sse");
   const [tab, setTab] = useState<Tab>("live");
   const [previewOn, setPreviewOn] = useState(false);
+  const [endMode, setEndMode] = useState<"loop" | "advance">("loop");
+  const [lastVisit, setLastVisit] = useState(0);
+  const [seen, setSeen] = useState<Set<string>>(() => new Set());
+  const [positions, setPositions] = useState<Record<string, { t: number; d: number }>>({});
+  const [failedIds, setFailedIds] = useState<Set<string>>(() => new Set());
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [playerQueue, setPlayerQueue] = useState<PublicItem[]>([]);
   const [pullPx, setPullPx] = useState(0);
@@ -47,9 +54,23 @@ export default function Viewer({ token }: Props) {
       setPreviewOn(localStorage.getItem(PREVIEW_KEY) === "1");
       const t = localStorage.getItem(TAB_KEY);
       if (t === "gallery" || t === "live") setTab(t);
+      setEndMode(getEndMode());
+      setLastVisit(getLastVisit());
+      setSeen(getSeen());
+      setPositions(getPositions());
     } catch {
       /* private mode */
     }
+    const onHide = () => stampLastVisit();
+    const onVis = () => {
+      if (document.visibilityState === "hidden") onHide();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", onHide);
+    };
   }, []);
 
   const persistPreview = (on: boolean) => {
@@ -259,6 +280,7 @@ export default function Viewer({ token }: Props) {
   }, [conn]);
 
   const fileQueue = useMemo(() => items.filter(isFile), [items]);
+  const { open: openOverlay, change: changeOverlay, close: closeOverlay } = useOverlayHistory(playerId, setPlayerId);
 
   const rails = useMemo(() => {
     const map = new Map<string, PublicItem[]>();
@@ -271,6 +293,8 @@ export default function Viewer({ token }: Props) {
     return [...map.entries()];
   }, [items]);
 
+  const galleryQueue = useMemo(() => rails.flatMap(([, list]) => list.filter(isFile)), [rails]);
+
   const openItem = (item: PublicItem, queue: PublicItem[]) => {
     if (isLinkOnly(item) && !isFile(item)) {
       if (item.sourceUrl) window.open(item.sourceUrl, "_blank", "noopener,noreferrer");
@@ -279,7 +303,9 @@ export default function Viewer({ token }: Props) {
     if (!isFile(item)) return;
     const q = queue.filter(isFile);
     setPlayerQueue(q.length ? q : [item]);
-    setPlayerId(item.id);
+    openOverlay(item.id);
+    markSeen(item.id);
+    setSeen((prev) => new Set(prev).add(item.id));
   };
 
   const onMediaKeyDown = (ev: ReactKeyboardEvent, item: PublicItem, queue: PublicItem[]) => {
@@ -307,6 +333,7 @@ export default function Viewer({ token }: Props) {
     setPullPx(0);
     if (!should) return;
     setRefreshing(true);
+    haptic(10);
     refreshMedia()
       .catch(() => undefined)
       .finally(() => setRefreshing(false));
@@ -332,6 +359,17 @@ export default function Viewer({ token }: Props) {
           <button type="button" aria-pressed={previewOn} onClick={() => persistPreview(!previewOn)}>
             {previewOn ? "3s preview on" : "3s preview off"}
           </button>
+          <button
+            type="button"
+            aria-pressed={endMode === "loop"}
+            onClick={() => {
+              const next = endMode === "loop" ? "advance" : "loop";
+              setEndMode(next);
+              setEndModePref(next);
+            }}
+          >
+            {endMode === "loop" ? "Loop clips" : "Auto-advance"}
+          </button>
         </div>
       </header>
       {items.length === 0 ? (
@@ -356,9 +394,14 @@ export default function Viewer({ token }: Props) {
                 queue={fileQueue}
                 onOpen={openItem}
                 onKey={onMediaKeyDown}
-                onRefresh={() => refreshMedia().catch(() => undefined)}
+                onRefresh={() => {
+                  setFailedIds((s) => { const n = new Set(s); n.delete(item.id); return n; });
+                  refreshMedia().catch(() => undefined);
+                }}
+                progress={positions[item.id]}
+                failed={failedIds.has(item.id)}
               />
-              <ItemBody item={item} />
+              <ItemBody item={item} isNew={isNewItem(item.createdAt, item.id, lastVisit, seen)} />
             </article>
           ))}
         </section>
@@ -373,13 +416,18 @@ export default function Viewer({ token }: Props) {
                     <MediaCard
                       item={item}
                       previewOn={previewOn}
-                      queue={list.filter(isFile)}
+                      queue={galleryQueue}
                       onOpen={openItem}
                       onKey={onMediaKeyDown}
-                      onRefresh={() => refreshMedia().catch(() => undefined)}
+                      onRefresh={() => {
+                        setFailedIds((s) => { const n = new Set(s); n.delete(item.id); return n; });
+                        refreshMedia().catch(() => undefined);
+                      }}
+                      progress={positions[item.id]}
+                      failed={failedIds.has(item.id)}
                     />
                     <p className="rail-caption">{item.title}</p>
-                    <ItemBadges item={item} />
+                    <ItemBadges item={item} isNew={isNewItem(item.createdAt, item.id, lastVisit, seen)} />
                   </article>
                 ))}
               </div>
@@ -391,8 +439,8 @@ export default function Viewer({ token }: Props) {
         <MediaPlayer
           queue={playerQueue}
           currentId={playerId}
-          onClose={() => setPlayerId(null)}
-          onChange={(id) => setPlayerId(id)}
+          onClose={() => { setPositions(getPositions()); closeOverlay(); }}
+          onChange={changeOverlay}
           onRefreshItem={() => refreshMedia().catch(() => undefined)}
         />
       ) : null}
@@ -400,23 +448,24 @@ export default function Viewer({ token }: Props) {
   );
 }
 
-function ItemBadges({ item }: { item: PublicItem }) {
+function ItemBadges({ item, isNew }: { item: PublicItem; isNew?: boolean }) {
   const file = isFile(item);
   const link = isLinkOnly(item) && !file;
   return (
     <p className="row badges">
       <span className={`pill ${file ? "ok" : ""}`}>{item.status}</span>
       <span className={`pill ${file ? "file" : link ? "link" : ""}`}>{file ? "File" : link ? "Link only" : "No media"}</span>
+      {isNew ? <span className="pill new">New</span> : null}
       {item.code ? <span className="pill">{item.code}</span> : null}
     </p>
   );
 }
 
-function ItemBody({ item }: { item: PublicItem }) {
+function ItemBody({ item, isNew }: { item: PublicItem; isNew?: boolean }) {
   return (
     <div className="body">
       <p className="title">{item.title}</p>
-      <ItemBadges item={item} />
+      <ItemBadges item={item} isNew={isNew} />
       <p className="row">
         <span>{new Date(item.createdAt).toLocaleString()}</span>
       </p>
@@ -440,6 +489,8 @@ function MediaCard({
   onOpen,
   onKey,
   onRefresh,
+  progress,
+  failed,
 }: {
   item: PublicItem;
   previewOn: boolean;
@@ -447,6 +498,8 @@ function MediaCard({
   onOpen: (item: PublicItem, queue: PublicItem[]) => void;
   onKey: (ev: ReactKeyboardEvent, item: PublicItem, queue: PublicItem[]) => void;
   onRefresh: () => void;
+  progress?: { t: number; d: number };
+  failed?: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -503,6 +556,7 @@ function MediaCard({
   }
 
   return (
+    <>
     <div
       ref={wrapRef}
       className={`media-hit${canOpen ? "" : " disabled"}`}
@@ -521,13 +575,13 @@ function MediaCard({
           muted
           playsInline
           preload="metadata"
-          onErrorRetry={onRefresh}
+          onErrorRetry={onRefresh} onFatalError={() => undefined}
         />
       ) : still ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img className="thumb" src={still} alt={item.title} loading="lazy" onError={onRefresh} />
       ) : item.mediaType?.startsWith("video/") && item.mediaUrl ? (
-        <DurableVideo className="thumb" src={item.mediaUrl} muted playsInline preload="metadata" onErrorRetry={onRefresh} />
+        <DurableVideo className="thumb" src={item.mediaUrl} muted playsInline preload="metadata" onErrorRetry={onRefresh} onFatalError={() => undefined} />
       ) : item.mediaUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img className="thumb" src={item.mediaUrl} alt={item.title} loading="lazy" onError={onRefresh} />
@@ -536,6 +590,25 @@ function MediaCard({
       ) : (
         <div className="thumb-ph" />
       )}
+      {failed ? (
+        <div className="retry-overlay">
+          <button
+            type="button"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              onRefresh();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
     </div>
+    {progress && progress.d > 0 && progress.t > 0 ? (
+      <div className="watch-bar" aria-hidden="true">
+        <span style={{ width: `${Math.min(100, (progress.t / progress.d) * 100)}%` }} />
+      </div>
+    ) : null}
+    </>
   );
 }

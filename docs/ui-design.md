@@ -28,12 +28,14 @@ Design proposal for a private, adults-only phone viewer used while K is on a voi
 | --- | --- | --- |
 | Tap | Open player (File) or source (Link only) | Play/pause; show chrome |
 | Double-tap | — | Seek −10s / +10s (left / right half) |
-| Swipe up / down | Scroll the page or rail | Next / previous File item; down on first item closes |
+| Swipe up / down | Pull-to-refresh on the feed | Next / previous File item; down on first item closes (History API Back) |
+| Swipe left / right | Scroll a gallery rail | Next / previous File item in the current rail, then the next rail (feed uses feed order); peek neighbors; edge resistance; axis-locked so it does not fight scrub, double-tap, long-press 2×, or pinch |
+| Android / PWA Back | — | Closes only the overlay (pushState on open, replaceState between items, history.back() on Close). Reload does not restore a stale overlay. |
 | Escape / Close | — | Dismiss |
 | Long session | Signed URLs refresh in the background | Same; playing time is preserved |
 
 ## What this pass ships vs later
 
-**Ships now:** signed-URL refresh + 15 min TTL; Live / Gallery tabs; category rails; File / Link only badges; optional metadata fields; first-frame posters at ingest and for the five Card Clips already in the log; 3s preview opt-in; fullscreen player with auto-hiding chrome, tap play/pause, double-tap seek, vertical swipe, scrub bar, mute, safe-area insets, reduced-motion and data-saver respect.
+**Ships now:** signed-URL refresh + 15 min TTL; Live / Gallery tabs; category rails; File / Link only badges; optional metadata fields; first-frame posters at ingest and for the five Card Clips already in the log; 3s preview opt-in; fullscreen player with auto-hiding chrome, tap play/pause, double-tap seek, long-press 2×, vertical swipe, horizontal peek swipe with edge resistance, scrub bar, mute, safe-area insets, reduced-motion and data-saver respect; Android / PWA Back closes only the overlay via the History API; mute, per-clip watch position (resume bars), and “new since last visit” badges in `localStorage`; snap between items and preload the next file; loop or auto-advance at clip end (setting, default loop); Media Session lock-screen controls; `navigator.vibrate` haptic ticks on swipe and long-press (no-op under reduced motion); visible Retry on media error; service-worker cache-first for posters (query-stripped keys so signed URLs can rotate); pull-to-refresh on the feed.
 
-**Later, if needed:** true shared-element open/close; pull-to-refresh polish; infinite gallery paging (the log is still a single list); long-press 2× playback; haptic ticks; Web Push / Ably as the live transport; a dedicated “Card Clips” filter chip if categories multiply; generating posters inside the serverless ingest path without ffmpeg.
+**Later, if needed:** true shared-element open/close; infinite gallery paging (the log is still a single list); Web Push / Ably as the live transport; a dedicated “Card Clips” filter chip if categories multiply; generating posters inside the serverless ingest path without ffmpeg.
