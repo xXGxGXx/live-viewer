@@ -45,3 +45,11 @@ export const noIndexHeaders: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "Cache-Control": "private, no-store",
 };
+
+export function readViewerToken(req: { nextUrl: { searchParams: URLSearchParams }; headers: { get(name: string): string | null } }): string | null {
+  return req.nextUrl.searchParams.get("token") || bearerToken(req.headers.get("authorization"));
+}
+
+export function isViewerAuthed(req: { nextUrl: { searchParams: URLSearchParams }; headers: { get(name: string): string | null } }): boolean {
+  return isValidViewerToken(readViewerToken(req));
+}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isValidViewerToken, noIndexHeaders } from "@/lib/auth";
+import { bearerToken, isValidViewerToken, noIndexHeaders } from "@/lib/auth";
 
 const PUBLIC_PATHS = new Set([
   "/robots.txt",
@@ -49,6 +49,7 @@ export function middleware(req: NextRequest) {
   if (!token && (parts[0] === "v" || parts[0] === "m") && parts[1]) {
     token = parts[1];
   }
+  if (!token) token = bearerToken(req.headers.get("authorization"));
 
   if (!isValidViewerToken(token)) {
     if (pathname.startsWith("/api/")) return deny(401, "Unauthorized");

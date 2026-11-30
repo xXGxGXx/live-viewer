@@ -346,3 +346,98 @@ export async function loadMedia(id: string): Promise<{ data: Buffer; contentType
     return null;
   }
 }
+
+export type JsonDocSnapshot<T> = { value: T; etag: string | null };
+
+function localDocPath(pathname: string): string {
+  return path.join(LOCAL_DIR, pathname);
+}
+
+async function readLocalJson<T>(pathname: string, empty: T): Promise<T> {
+  try {
+    const raw = await readFile(localDocPath(pathname), "utf8");
+    return raw ? (JSON.parse(raw) as T) : empty;
+  } catch {
+    return empty;
+  }
+}
+
+async function writeLocalJson<T>(pathname: string, value: T): Promise<void> {
+  const full = localDocPath(pathname);
+  await mkdir(path.dirname(full), { recursive: true });
+  await writeFile(full, JSON.stringify(value, null, 2));
+}
+
+async function readBlobJson<T>(b: BlobMod, pathname: string, empty: T): Promise<JsonDocSnapshot<T>> {
+  try {
+    const result = await b.get(pathname, { access: "private", useCache: false });
+    if (!result || result.statusCode !== 200 || !result.stream) {
+      return { value: empty, etag: strongEtag(result?.blob?.etag) };
+    }
+    let etag = strongEtag(result.blob.etag, result.headers.get("etag"));
+    try {
+      const info = await b.head(pathname);
+      etag = strongEtag(info.etag) || etag;
+    } catch {
+      /* keep get() etag */
+    }
+    const body = await new Response(result.stream).text();
+    if (!body) return { value: empty, etag };
+    return { value: JSON.parse(body) as T, etag };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("404") || msg.toLowerCase().includes("not found")) return { value: empty, etag: null };
+    throw err;
+  }
+}
+
+async function writeBlobJson<T>(b: BlobMod, pathname: string, value: T, etag: string | null): Promise<void> {
+  const body = JSON.stringify(value);
+  const base = {
+    access: "private" as const,
+    addRandomSuffix: false,
+    contentType: "application/json",
+    cacheControlMaxAge: 0,
+  };
+  if (etag) {
+    await b.put(pathname, body, { ...base, ifMatch: etag });
+    return;
+  }
+  await b.put(pathname, body, { ...base, allowOverwrite: false });
+}
+
+export async function loadJsonDoc<T>(pathname: string, empty: T): Promise<T> {
+  const b = await blob();
+  if (!b) return readLocalJson(pathname, empty);
+  const { value } = await readBlobJson(b, pathname, empty);
+  return value;
+}
+
+export async function mutateJsonDoc<T>(pathname: string, empty: T, mutator: (current: T) => T): Promise<T> {
+  const b = await blob();
+  if (!b) {
+    return withLocalLock(async () => {
+      const current = await readLocalJson(pathname, empty);
+      const next = mutator(current);
+      await writeLocalJson(pathname, next);
+      return next;
+    });
+  }
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+    try {
+      const snapshot = await readBlobJson(b, pathname, empty);
+      const next = mutator(snapshot.value);
+      await writeBlobJson(b, pathname, next, snapshot.etag);
+      return next;
+    } catch (err) {
+      if (isCasConflict(err)) {
+        lastErr = err;
+        await sleep(25 * 2 ** Math.min(attempt, 6) + Math.floor(Math.random() * 40));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`mutateJsonDoc failed after ${MAX_CAS_ATTEMPTS} CAS attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
+}
