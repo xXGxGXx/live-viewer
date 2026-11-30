@@ -1,28 +1,37 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { isValidViewerToken, noIndexHeaders } from "@/lib/auth";
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ token: string }> }) {
+export const dynamic = "force-dynamic";
+
+export async function GET(_req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
   if (!isValidViewerToken(token)) {
     return new NextResponse("Unauthorized", { status: 401, headers: noIndexHeaders });
   }
+  const start = `/v/${token}`;
   const manifest = {
+    id: start,
     name: "Live viewer",
     short_name: "Viewer",
-    start_url: `/v/${token}`,
-    scope: `/v/${token}`,
+    description: "Private live content viewer",
+    start_url: start,
+    scope: start,
     display: "standalone",
     background_color: "#0c0d10",
     theme_color: "#0c0d10",
+    lang: "en",
+    prefer_related_applications: false,
     icons: [
-      { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icon-512-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
-  return NextResponse.json(manifest, {
+  return new NextResponse(JSON.stringify(manifest), {
+    status: 200,
     headers: {
       ...noIndexHeaders,
-      "content-type": "application/manifest+json",
+      "Content-Type": "application/manifest+json; charset=utf-8",
     },
   });
 }
