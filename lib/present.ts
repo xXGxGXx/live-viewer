@@ -8,10 +8,19 @@ export function inferMediaStatus(item: ViewerItem): MediaStatus | undefined {
   return undefined;
 }
 
+export function inferKind(item: ViewerItem): string | undefined {
+  if (item.kind && item.kind.trim()) return item.kind.trim();
+  const type = item.mediaType || "";
+  if (type.startsWith("video/")) return "clip";
+  if (type.startsWith("image/")) return "still";
+  return undefined;
+}
+
 export function present(item: ViewerItem): PublicItem {
   const media_status = inferMediaStatus(item);
+  const kind = inferKind(item);
   if (!item.mediaId && !item.posterId) {
-    return { ...item, media_status };
+    return { ...item, media_status, kind };
   }
 
   let mediaUrl: string | undefined;
@@ -35,6 +44,7 @@ export function present(item: ViewerItem): PublicItem {
   return {
     ...item,
     media_status,
+    kind,
     mediaUrl,
     thumbUrl,
     posterUrl,

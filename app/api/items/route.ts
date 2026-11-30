@@ -51,24 +51,62 @@ function str(v: unknown): string {
   return v == null ? "" : String(v).trim();
 }
 
+
+function parseTags(raw: string, src: FormData | Record<string, unknown>): string[] | undefined {
+  if (src instanceof FormData) {
+    const many = src.getAll("tags").flatMap((v) => (typeof v === "string" ? v.split(/[,;]/) : []));
+    if (many.length > 1 || (many.length === 1 && raw && !raw.trim().startsWith("["))) {
+      const list = [...new Set(many.map((s) => s.trim()).filter(Boolean))];
+      if (list.length) return list;
+    }
+  } else if (Array.isArray((src as Record<string, unknown>).tags)) {
+    const list = [...new Set(((src as Record<string, unknown>).tags as unknown[]).map((s) => String(s).trim()).filter(Boolean))];
+    if (list.length) return list;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("[")) {
+    try {
+      const arr = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(arr)) {
+        const list = [...new Set(arr.map((s) => String(s).trim()).filter(Boolean))];
+        return list.length ? list : undefined;
+      }
+    } catch {
+      /* fall through to comma split */
+    }
+  }
+  const list = [...new Set(trimmed.split(/[,;]/).map((s) => s.trim()).filter(Boolean))];
+  return list.length ? list : undefined;
+}
+
 function applyOptionalMetadata(item: ViewerItem, src: FormData | Record<string, unknown>, posterMediaId?: string) {
   const get = (key: string) => {
     if (src instanceof FormData) return str(src.get(key));
     return str(src[key] ?? src[key.replace("_", "")] ?? "");
   };
   const category = get("category");
+  const subcategory = get("subcategory") || get("sub_category");
   const code = get("code");
+  const kind = get("kind");
+  const source = get("source");
   const driveId = get("driveId") || get("drive_id");
   const provenance = get("provenance");
   const sha256 = get("sha256");
   const sizeRaw = get("sizeBytes") || get("size_bytes");
   const statusRaw = (get("media_status") || get("mediaStatus")).toLowerCase();
+  const tagsRaw = get("tags");
   if (category) item.category = category;
+  if (subcategory) item.subcategory = subcategory;
   if (code) item.code = code;
+  if (kind) item.kind = kind;
+  if (source) item.source = source;
   if (driveId) item.driveId = driveId;
   if (provenance) item.provenance = provenance;
   if (sha256) item.sha256 = sha256;
   if (sizeRaw && Number.isFinite(Number(sizeRaw))) item.sizeBytes = Number(sizeRaw);
+  const tags = parseTags(tagsRaw, src);
+  if (tags) item.tags = tags;
   if (statusRaw === "file" || statusRaw === "link") item.media_status = statusRaw as MediaStatus;
   else item.media_status = item.mediaId ? "file" : item.sourceUrl ? "link" : undefined;
   if (posterMediaId) item.posterId = posterMediaId;

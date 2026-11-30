@@ -1,5 +1,8 @@
 export type MediaStatus = "file" | "link";
 
+/** clip = playable video; still = image. Other short labels are allowed. */
+export type MediaKind = "clip" | "still" | (string & {});
+
 export type ViewerItem = {
   id: string;
   createdAt: string;
@@ -13,7 +16,13 @@ export type ViewerItem = {
   /** First-frame or still poster stored beside the media. */
   posterId?: string;
   category?: string;
+  subcategory?: string;
   code?: string;
+  kind?: MediaKind;
+  /** Freeform catalog tags used for "Similar to this". */
+  tags?: string[];
+  /** Origin or collection source, e.g. "google-drive". Not a signed URL. */
+  source?: string;
   /** Honest availability: "file" has playable media; "link" is source-only. */
   media_status?: MediaStatus;
   driveId?: string;
