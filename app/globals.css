@@ -290,6 +290,53 @@ a { color: var(--accent); }
   min-height: 44px;
 }
 .player-hint { color: #b8b8b8; font-size: 0.75rem; }
+.player-stage:not(.chrome-on) .player-chrome {
+  pointer-events: none;
+}
+.similar-row {
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin: 0 0 0.55rem;
+  padding: 0 0 0.15rem;
+}
+.similar-row::-webkit-scrollbar { display: none; }
+.similar-thumb {
+  flex: 0 0 auto;
+  width: 64px;
+  padding: 0;
+  border: 1px solid #3a3d45;
+  background: #111;
+  color: #ddd;
+  border-radius: 8px;
+  overflow: hidden;
+  touch-action: manipulation;
+  text-align: left;
+}
+.similar-thumb img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  background: #000;
+  pointer-events: none;
+}
+.similar-thumb span {
+  display: block;
+  padding: 0.2rem 0.3rem 0.3rem;
+  font-size: 0.62rem;
+  color: #c8c8c8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 64px;
+}
+.similar-thumb:focus-visible { outline: 2px solid var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .player-chrome { transition: none; }
   .player-slider.animate { transition: none; }

@@ -4,9 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicItem } from "@/lib/types";
 import { DurableVideo } from "./durable-media";
 import { getEndMode, getMuted, getPosition, haptic, savePosition, setMutedPref } from "./prefs";
+import { similarCatalogKey, similarItems } from "./similar";
 
 type Props = {
   queue: PublicItem[];
+  /** All playable items already loaded in the viewer. Used only for Similar. */
+  catalog?: PublicItem[];
   currentId: string;
   onClose: () => void;
   onChange: (id: string) => void;
@@ -20,8 +23,9 @@ function resist(delta: number, atEdge: boolean): number {
   return sign * mag * 0.28;
 }
 
-export default function MediaPlayer({ queue, currentId, onClose, onChange, onRefreshItem }: Props) {
-  const item = queue.find((i) => i.id === currentId);
+export default function MediaPlayer({ queue, catalog, currentId, onClose, onChange, onRefreshItem }: Props) {
+  const pool = catalog && catalog.length ? catalog : queue;
+  const item = queue.find((i) => i.id === currentId) || pool.find((i) => i.id === currentId);
   const index = queue.findIndex((i) => i.id === currentId);
   const prevItem = index > 0 ? queue[index - 1] : undefined;
   const nextItem = index >= 0 && index < queue.length - 1 ? queue[index + 1] : undefined;
@@ -29,6 +33,7 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
   const [chromeOn, setChromeOn] = useState(true);
   const [muted, setMuted] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [similarOpen, setSimilarOpen] = useState(false);
   const [endMode, setEndModeState] = useState<"loop" | "advance">("loop");
   const startTime = useMemo(() => (currentId ? getPosition(currentId)?.t ?? 0 : 0), [currentId]);
   const [paused, setPaused] = useState(false);
@@ -85,6 +90,7 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
     setTy(0);
     setAnimating(false);
     setFailed(false);
+    setSimilarOpen(false);
     pendingNav.current = null;
     if (videoRef.current) videoRef.current.playbackRate = 1;
     longActive.current = false;
@@ -359,6 +365,14 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
     showChrome();
   };
 
+  const catalogKey = useMemo(() => similarCatalogKey(pool), [pool]);
+  const similar = useMemo(() => {
+    if (!item) return [];
+    return similarItems(item, pool);
+    // catalogKey captures similarity fields only (no signed URLs)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.id, catalogKey]);
+
   if (!item) return null;
 
   const slideX = tx;
@@ -483,6 +497,7 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
         className="player-chrome player-bottom"
         style={{ opacity: chromeOn ? 1 : 0 }}
         onPointerDown={(e) => e.stopPropagation()}
+        onPointerMove={(e) => e.stopPropagation()}
         onPointerUp={(e) => e.stopPropagation()}
       >
         {isVideo ? (
@@ -500,15 +515,57 @@ export default function MediaPlayer({ queue, currentId, onClose, onChange, onRef
             <div className="player-scrub-fill" style={{ width: d ? `${(t / d) * 100}%` : "0%" }} />
           </div>
         ) : null}
+        {similarOpen && similar.length ? (
+          <div className="similar-row" id="similar-row" role="list" aria-label="Similar to this">
+            {similar.map((cand) => {
+              const src = cand.posterUrl || cand.thumbUrl;
+              const label = cand.code || cand.subcategory || cand.category || "Similar";
+              return (
+                <button
+                  key={cand.id}
+                  type="button"
+                  className="similar-thumb"
+                  role="listitem"
+                  aria-label={`Open ${cand.title}`}
+                  onClick={() => {
+                    haptic(10);
+                    onChange(cand.id);
+                  }}
+                >
+                  {src ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={src} alt="" />
+                  ) : (
+                    <span style={{ display: "block", width: 64, height: 64, background: "#222" }} />
+                  )}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <div className="player-thumb-zone">
           <span className="player-hint">
             {rate > 1 ? "2×" : paused ? "Paused" : isVideo ? "Playing" : "Photo"} · swipe ←→ or ↕ · hold for 2×
           </span>
-          {isVideo ? (
-            <button type="button" className="player-btn" onClick={() => applyMuted(!muted)} aria-label={muted ? "Unmute" : "Mute"}>
-              {muted ? "Muted" : "Sound"}
-            </button>
-          ) : null}
+          <span style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+            {similar.length ? (
+              <button
+                type="button"
+                className="player-btn"
+                aria-expanded={similarOpen}
+                aria-controls="similar-row"
+                onClick={() => setSimilarOpen((open) => !open)}
+              >
+                Similar
+              </button>
+            ) : null}
+            {isVideo ? (
+              <button type="button" className="player-btn" onClick={() => applyMuted(!muted)} aria-label={muted ? "Unmute" : "Mute"}>
+                {muted ? "Muted" : "Sound"}
+              </button>
+            ) : null}
+          </span>
         </div>
       </div>
     </div>

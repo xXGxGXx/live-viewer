@@ -285,7 +285,7 @@ export default function Viewer({ token }: Props) {
   const rails = useMemo(() => {
     const map = new Map<string, PublicItem[]>();
     for (const item of items) {
-      const cat = item.category?.trim() || "Ungrouped";
+      const cat = item.subcategory?.trim() || item.category?.trim() || "Ungrouped";
       const list = map.get(cat) || [];
       list.push(item);
       map.set(cat, list);
@@ -438,9 +438,16 @@ export default function Viewer({ token }: Props) {
       {playerId ? (
         <MediaPlayer
           queue={playerQueue}
+          catalog={fileQueue}
           currentId={playerId}
           onClose={() => { setPositions(getPositions()); closeOverlay(); }}
-          onChange={changeOverlay}
+          onChange={(id) => {
+            if (!playerQueue.some((item) => item.id === id)) {
+              const found = fileQueue.find((item) => item.id === id);
+              if (found) setPlayerQueue(fileQueue);
+            }
+            changeOverlay(id);
+          }}
           onRefreshItem={() => refreshMedia().catch(() => undefined)}
         />
       ) : null}
