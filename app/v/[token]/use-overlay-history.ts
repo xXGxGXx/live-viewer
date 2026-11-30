@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-const KEY = "liveViewerOverlay";
+const PLAYER = "liveViewerOverlay";
+const SELECT = "liveViewerSelect";
 
-type HistState = Record<string, unknown> & { liveViewerOverlay?: string };
+type HistState = Record<string, unknown> & {
+  liveViewerOverlay?: string;
+  liveViewerSelect?: boolean;
+};
 
 function pageUrl(): string {
   return window.location.pathname + window.location.search + window.location.hash;
@@ -15,22 +19,26 @@ function currentState(): HistState {
 }
 
 /**
- * Android / PWA back closes the fullscreen overlay without leaving the viewer.
+ * Android / PWA Back closes the top overlay without leaving the viewer.
+ * Priority: fullscreen player, then bulk-select mode.
  * pushState on open, replaceState when changing items, history.back() on close.
  * Stale overlay state on reload is stripped so Back cannot trap or skip the page.
  */
 export function useOverlayHistory(
   playerId: string | null,
   setPlayerId: (id: string | null) => void,
+  selecting: boolean,
+  setSelecting: (value: boolean) => void,
 ) {
-  const pushed = useRef(false);
+  const kind = useRef<"player" | "select" | null>(null);
   const ready = useRef(false);
 
   useEffect(() => {
     const st = currentState();
-    if (st[KEY]) {
+    if (st[PLAYER] || st[SELECT]) {
       const next = { ...st };
-      delete next[KEY];
+      delete next[PLAYER];
+      delete next[SELECT];
       window.history.replaceState(next, "", pageUrl());
     }
     ready.current = true;
@@ -38,56 +46,107 @@ export function useOverlayHistory(
 
   useEffect(() => {
     const onPop = (ev: PopStateEvent) => {
-      const overlay = (ev.state as HistState | null)?.[KEY];
+      const st = (ev.state || {}) as HistState;
+      const overlay = st[PLAYER];
       if (typeof overlay === "string" && overlay) {
-        // Forward-navigation after a close: only restore if we had pushed in this session.
-        if (pushed.current) setPlayerId(overlay);
-        else {
+        if (kind.current === "player") {
+          setPlayerId(overlay);
+          setSelecting(false);
+        } else {
           const next = { ...currentState() };
-          delete next[KEY];
+          delete next[PLAYER];
+          delete next[SELECT];
           window.history.replaceState(next, "", pageUrl());
           setPlayerId(null);
+          setSelecting(false);
         }
         return;
       }
-      pushed.current = false;
+      if (st[SELECT]) {
+        if (kind.current === "select") {
+          setSelecting(true);
+          setPlayerId(null);
+        } else {
+          const next = { ...currentState() };
+          delete next[SELECT];
+          window.history.replaceState(next, "", pageUrl());
+          setSelecting(false);
+        }
+        return;
+      }
+      kind.current = null;
       setPlayerId(null);
+      setSelecting(false);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [setPlayerId]);
+  }, [setPlayerId, setSelecting]);
 
   const open = useCallback((id: string) => {
+    setSelecting(false);
     setPlayerId(id);
-    const st = { ...currentState(), [KEY]: id };
-    if (pushed.current || currentState()[KEY]) {
+    const st = { ...currentState(), [PLAYER]: id };
+    delete st[SELECT];
+    if (kind.current === "player" || currentState()[PLAYER]) {
       window.history.replaceState(st, "", pageUrl());
-      pushed.current = true;
+      kind.current = "player";
     } else {
       window.history.pushState(st, "", pageUrl());
-      pushed.current = true;
+      kind.current = "player";
     }
-  }, [setPlayerId]);
+  }, [setPlayerId, setSelecting]);
 
   const change = useCallback((id: string) => {
     setPlayerId(id);
-    window.history.replaceState({ ...currentState(), [KEY]: id }, "", pageUrl());
+    const st = { ...currentState(), [PLAYER]: id };
+    delete st[SELECT];
+    window.history.replaceState(st, "", pageUrl());
+    kind.current = "player";
   }, [setPlayerId]);
 
   const close = useCallback(() => {
     setPlayerId(null);
-    if (pushed.current && currentState()[KEY]) {
-      pushed.current = false;
+    if (kind.current === "player" && currentState()[PLAYER]) {
+      kind.current = null;
       window.history.back();
       return;
     }
-    if (currentState()[KEY]) {
+    if (currentState()[PLAYER]) {
       const next = { ...currentState() };
-      delete next[KEY];
+      delete next[PLAYER];
       window.history.replaceState(next, "", pageUrl());
     }
-    pushed.current = false;
+    kind.current = null;
   }, [setPlayerId]);
 
-  return { open, change, close };
+  const openSelect = useCallback(() => {
+    setPlayerId(null);
+    setSelecting(true);
+    const st = { ...currentState(), [SELECT]: true };
+    delete st[PLAYER];
+    if (kind.current === "select" || currentState()[SELECT]) {
+      window.history.replaceState(st, "", pageUrl());
+      kind.current = "select";
+      return;
+    }
+    window.history.pushState(st, "", pageUrl());
+    kind.current = "select";
+  }, [setPlayerId, setSelecting]);
+
+  const closeSelect = useCallback(() => {
+    setSelecting(false);
+    if (kind.current === "select" && currentState()[SELECT]) {
+      kind.current = null;
+      window.history.back();
+      return;
+    }
+    if (currentState()[SELECT]) {
+      const next = { ...currentState() };
+      delete next[SELECT];
+      window.history.replaceState(next, "", pageUrl());
+    }
+    if (kind.current === "select") kind.current = null;
+  }, [setSelecting]);
+
+  return { open, change, close, openSelect, closeSelect, selecting };
 }

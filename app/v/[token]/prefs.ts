@@ -5,6 +5,7 @@ const POS = "live-viewer:positions";
 const LAST = "live-viewer:lastVisit";
 const SEEN = "live-viewer:seen";
 const END = "live-viewer:endMode";
+const FAV = "live-viewer:favourites";
 
 export type EndMode = "loop" | "advance";
 type PosMap = Record<string, { t: number; d: number }>;
@@ -102,4 +103,27 @@ export function haptic(ms = 12) {
   } catch {
     /* ignore */
   }
+}
+
+export function getFavourites(): Set<string> {
+  try {
+    const raw = read(FAV);
+    const arr = raw ? (JSON.parse(raw) as string[]) : [];
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+export function setFavourites(ids: Set<string>) {
+  write(FAV, JSON.stringify([...ids].slice(-500)));
+}
+/** If every id is already a favourite, unfavourite them; otherwise favourite all of them. */
+export function toggleFavourites(ids: string[]): Set<string> {
+  const current = getFavourites();
+  const unique = [...new Set(ids.filter(Boolean))];
+  const allIn = unique.length > 0 && unique.every((id) => current.has(id));
+  if (allIn) unique.forEach((id) => current.delete(id));
+  else unique.forEach((id) => current.add(id));
+  setFavourites(current);
+  return current;
 }
