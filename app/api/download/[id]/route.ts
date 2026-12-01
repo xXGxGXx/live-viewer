@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isViewerAuthed, noIndexHeaders } from "@/lib/auth";
+import { isViewerOrIngestAuthed, noIndexHeaders } from "@/lib/auth";
 import { loadItems, loadMedia } from "@/lib/store";
 import { recordOutcomeSafe } from "@/lib/outcomes";
 
@@ -28,7 +28,7 @@ function extFor(type: string, fallback = ""): string {
 }
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  if (!isViewerAuthed(req)) return json({ error: "Unauthorized" }, 401);
+  if (!isViewerOrIngestAuthed(req)) return json({ error: "Unauthorized" }, 401);
   const { id } = await ctx.params;
   if (!id) return json({ error: "Missing id" }, 400);
   const items = await loadItems();

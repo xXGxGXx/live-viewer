@@ -4,6 +4,7 @@ import { present } from "@/lib/present";
 import { itemsAfter } from "@/lib/store";
 import { recordOutcomeSafe } from "@/lib/outcomes";
 import { listPendingSourcing } from "@/lib/queues";
+import { loadTranscriptIndex } from "@/lib/transcripts";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -31,6 +32,7 @@ export async function GET(req: NextRequest) {
       send("hello", { ok: true, now: Date.now() });
 
       let lastQueueAt = "";
+      let lastTranscriptAt = "";
       let ticks = 0;
       const pushSourcing = async (force = false) => {
         try {
@@ -43,6 +45,17 @@ export async function GET(req: NextRequest) {
           /* keep the item stream alive if the queue read fails */
         }
       };
+      const pushTranscripts = async (force = false) => {
+        try {
+          const snap = await loadTranscriptIndex();
+          if (force || snap.updatedAt !== lastTranscriptAt) {
+            lastTranscriptAt = snap.updatedAt;
+            send("transcript", { updatedAt: snap.updatedAt, items: snap.items });
+          }
+        } catch {
+          /* keep the item stream alive if the index read fails */
+        }
+      };
 
       const tick = async () => {
         const fresh = await itemsAfter(lastId || undefined);
@@ -51,7 +64,10 @@ export async function GET(req: NextRequest) {
           lastId = item.id;
         }
         ticks += 1;
-        if (ticks === 1 || ticks % 4 === 0) await pushSourcing(ticks === 1);
+        if (ticks === 1 || ticks % 4 === 0) {
+          await pushSourcing(ticks === 1);
+          await pushTranscripts(ticks === 1);
+        }
       };
 
       try {
