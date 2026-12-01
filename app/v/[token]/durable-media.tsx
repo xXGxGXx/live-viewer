@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type RefObject } from "react";
+import { parseVttCues } from "@/lib/vtt";
 
 type Props = {
   src: string;
@@ -20,6 +21,8 @@ type Props = {
   onPlay?: () => void;
   onPause?: () => void;
   videoRef?: RefObject<HTMLVideoElement | null>;
+  captionsVtt?: string;
+  captionsOn?: boolean;
 };
 
 export function DurableVideo({
@@ -40,6 +43,8 @@ export function DurableVideo({
   onPlay,
   onPause,
   videoRef,
+  captionsVtt,
+  captionsOn = true,
 }: Props) {
   const fallback = useRef<HTMLVideoElement>(null);
   const ref = videoRef ?? fallback;
@@ -76,6 +81,35 @@ export function DurableVideo({
     }
     return () => el.removeEventListener("loadedmetadata", onMeta);
   }, [src, mediaKey, startTime, ref, autoPlay]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    for (const track of Array.from(el.textTracks)) track.mode = "disabled";
+    if (!captionsVtt) return;
+    const track = el.addTextTrack("captions", "Captions", "en");
+    for (const cue of parseVttCues(captionsVtt)) {
+      try {
+        track.addCue(new VTTCue(cue.start, cue.end, cue.text));
+      } catch {
+        /* ignore malformed cue */
+      }
+    }
+    track.mode = captionsOn ? "showing" : "hidden";
+    return () => {
+      track.mode = "disabled";
+    };
+  }, [captionsVtt, mediaKey, src, ref]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    for (const track of Array.from(el.textTracks)) {
+      if (track.kind === "captions" || track.kind === "subtitles") {
+        track.mode = captionsOn && captionsVtt ? "showing" : "hidden";
+      }
+    }
+  }, [captionsOn, captionsVtt, ref]);
 
   return (
     <video

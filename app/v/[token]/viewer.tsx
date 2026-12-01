@@ -199,6 +199,16 @@ export default function Viewer({ token }: Props) {
           /* ignore malformed */
         }
       });
+      es.addEventListener("transcript", (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { items?: { id?: string }[] };
+          const ids = new Set((data.items || []).map((row) => row.id).filter((id): id is string => Boolean(id)));
+          if (!ids.size) return;
+          setItems((prev) => prev.map((it) => (ids.has(it.id) ? { ...it, hasTranscript: true, transcriptRef: it.transcriptRef || `viewer/transcripts/items/${it.id}.json` } : it)));
+        } catch {
+          /* ignore malformed */
+        }
+      });
       es.onerror = () => {
         recordClientOutcome({ action: "sse_reconnect", ok: false, method: "GET", error_class: "sse_error" });
         es?.close();
@@ -678,6 +688,7 @@ export default function Viewer({ token }: Props) {
       {toast ? <div className="toast" role="status">{toast}</div> : null}
       {playerId ? (
         <MediaPlayer
+          token={token}
           queue={playerQueue}
           catalog={fileQueue}
           currentId={playerId}
@@ -704,6 +715,7 @@ function ItemBadges({ item, isNew }: { item: PublicItem; isNew?: boolean }) {
       <span className={`pill ${file ? "ok" : ""}`}>{item.status}</span>
       <span className={`pill ${file ? "file" : link ? "link" : ""}`}>{file ? "File" : link ? "Link only" : "No media"}</span>
       {isNew ? <span className="pill new">New</span> : null}
+      {item.hasTranscript ? <span className="pill">CC</span> : null}
       {item.code ? <span className="pill">{item.code}</span> : null}
     </p>
   );

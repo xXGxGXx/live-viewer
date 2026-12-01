@@ -6,6 +6,7 @@ const LAST = "live-viewer:lastVisit";
 const SEEN = "live-viewer:seen";
 const END = "live-viewer:endMode";
 const FAV = "live-viewer:favourites";
+const CAPTIONS = "live-viewer:captions";
 
 export type EndMode = "loop" | "advance";
 type PosMap = Record<string, { t: number; d: number }>;
@@ -31,6 +32,14 @@ export function getMuted(): boolean {
 }
 export function setMutedPref(muted: boolean) {
   write(MUTE, muted ? "1" : "0");
+}
+
+export function getCaptions(): boolean {
+  const v = read(CAPTIONS);
+  return v !== "0";
+}
+export function setCaptionsPref(on: boolean) {
+  write(CAPTIONS, on ? "1" : "0");
 }
 
 export function getEndMode(): EndMode {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicItem } from "@/lib/types";
 import { DurableVideo } from "./durable-media";
-import { getEndMode, getMuted, getPosition, haptic, savePosition, setMutedPref } from "./prefs";
+import { getCaptions, getEndMode, getMuted, getPosition, haptic, savePosition, setCaptionsPref, setMutedPref } from "./prefs";
 import { similarCatalogKey, similarItems } from "./similar";
 
 type Props = {
@@ -11,6 +11,7 @@ type Props = {
   /** All playable items already loaded in the viewer. Used only for Similar. */
   catalog?: PublicItem[];
   currentId: string;
+  token: string;
   onClose: () => void;
   onChange: (id: string) => void;
   onRefreshItem: () => void;
@@ -23,7 +24,7 @@ function resist(delta: number, atEdge: boolean): number {
   return sign * mag * 0.28;
 }
 
-export default function MediaPlayer({ queue, catalog, currentId, onClose, onChange, onRefreshItem }: Props) {
+export default function MediaPlayer({ queue, catalog, currentId, token, onClose, onChange, onRefreshItem }: Props) {
   const pool = catalog && catalog.length ? catalog : queue;
   const item = queue.find((i) => i.id === currentId) || pool.find((i) => i.id === currentId);
   const index = queue.findIndex((i) => i.id === currentId);
@@ -32,6 +33,8 @@ export default function MediaPlayer({ queue, catalog, currentId, onClose, onChan
   const videoRef = useRef<HTMLVideoElement>(null);
   const [chromeOn, setChromeOn] = useState(true);
   const [muted, setMuted] = useState(true);
+  const [captionsOn, setCaptionsOn] = useState(true);
+  const [captionsVtt, setCaptionsVtt] = useState("");
   const [failed, setFailed] = useState(false);
   const [similarOpen, setSimilarOpen] = useState(false);
   const [endMode, setEndModeState] = useState<"loop" | "advance">("loop");
@@ -57,6 +60,7 @@ export default function MediaPlayer({ queue, catalog, currentId, onClose, onChan
 
   useEffect(() => {
     setMuted(getMuted());
+    setCaptionsOn(getCaptions());
     setEndModeState(getEndMode());
   }, []);
 
@@ -64,6 +68,30 @@ export default function MediaPlayer({ queue, catalog, currentId, onClose, onChan
     setMuted(next);
     setMutedPref(next);
   };
+
+  const applyCaptions = (next: boolean) => {
+    setCaptionsOn(next);
+    setCaptionsPref(next);
+  };
+
+  useEffect(() => {
+    if (!currentId || !token) {
+      setCaptionsVtt("");
+      return;
+    }
+    let cancelled = false;
+    setCaptionsVtt("");
+    fetch(`/api/transcripts/${encodeURIComponent(currentId)}?token=${encodeURIComponent(token)}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { vtt?: string };
+        if (!cancelled && data.vtt) setCaptionsVtt(data.vtt);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentId, token, item?.hasTranscript]);
 
   useEffect(() => {
     reduced.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -421,6 +449,8 @@ export default function MediaPlayer({ queue, catalog, currentId, onClose, onChan
                 playsInline
                 loop={endMode === "loop"}
                 preload="auto"
+                captionsVtt={captionsVtt}
+                captionsOn={captionsOn}
                 onErrorRetry={onRefreshItem}
                 onFatalError={() => setFailed(true)}
                 onTimeUpdate={(cur, dur) => {
@@ -558,6 +588,17 @@ export default function MediaPlayer({ queue, catalog, currentId, onClose, onChan
                 onClick={() => setSimilarOpen((open) => !open)}
               >
                 Similar
+              </button>
+            ) : null}
+            {isVideo && captionsVtt ? (
+              <button
+                type="button"
+                className="player-btn"
+                aria-pressed={captionsOn}
+                aria-label={captionsOn ? "Hide captions" : "Show captions"}
+                onClick={() => applyCaptions(!captionsOn)}
+              >
+                {captionsOn ? "CC on" : "CC off"}
               </button>
             ) : null}
             {isVideo ? (
