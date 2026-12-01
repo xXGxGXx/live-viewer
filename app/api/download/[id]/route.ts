@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isViewerAuthed, noIndexHeaders } from "@/lib/auth";
 import { loadItems, loadMedia } from "@/lib/store";
+import { recordOutcomeSafe } from "@/lib/outcomes";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -32,14 +33,24 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!id) return json({ error: "Missing id" }, 400);
   const items = await loadItems();
   const item = items.find((row) => row.id === id);
-  if (!item) return json({ error: "Not found" }, 404);
-  if (!item.mediaId) return json({ error: "link-only", message: "This item has no file to download." }, 409);
+  if (!item) {
+    recordOutcomeSafe({ system: "viewer", action: "download", ok: false, method: "GET", error_class: "not_found" });
+    return json({ error: "Not found" }, 404);
+  }
+  if (!item.mediaId) {
+    recordOutcomeSafe({ system: "viewer", action: "download", ok: false, method: "GET", error_class: "link_only" });
+    return json({ error: "link-only", message: "This item has no file to download." }, 409);
+  }
   const media = await loadMedia(item.mediaId);
-  if (!media) return json({ error: "Not found" }, 404);
+  if (!media) {
+    recordOutcomeSafe({ system: "viewer", action: "download", ok: false, method: "GET", error_class: "not_found" });
+    return json({ error: "Not found" }, 404);
+  }
   const rawName = media.filename || item.mediaName || item.code || item.id;
   const filename = safeFilename(rawName) + extFor(media.contentType, media.filename || item.mediaName || "");
   const encoded = encodeURIComponent(filename);
   const bytes = new Uint8Array(media.data);
+  recordOutcomeSafe({ system: "viewer", action: "download", ok: true, method: "GET" });
   return new NextResponse(bytes, {
     status: 200,
     headers: {

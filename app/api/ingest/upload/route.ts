@@ -1,6 +1,7 @@
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextResponse } from "next/server";
 import { isValidIngestAuth, noIndexHeaders } from "@/lib/auth";
+import { recordOutcomeSafe } from "@/lib/outcomes";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid json" }, { status: 400, headers: noIndexHeaders });
   }
 
+  const started = Date.now();
   try {
     const result = await handleUpload({
       body,
@@ -50,8 +52,10 @@ export async function POST(req: Request) {
         };
       },
     });
+    recordOutcomeSafe({ system: "viewer", action: "upload", ok: true, method: "POST", latency_ms: Date.now() - started });
     return NextResponse.json(result, { headers: noIndexHeaders });
   } catch {
+    recordOutcomeSafe({ system: "viewer", action: "upload", ok: false, method: "POST", error_class: "upload_failed", latency_ms: Date.now() - started });
     return NextResponse.json({ error: "upload failed" }, { status: 400, headers: noIndexHeaders });
   }
 }

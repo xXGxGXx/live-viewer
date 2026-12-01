@@ -5,6 +5,7 @@ import { present } from "@/lib/present";
 import { publishLive } from "@/lib/ably-publish";
 import { appendItem, itemsAfter, loadItems, mediaExists, saveMedia } from "@/lib/store";
 import type { MediaStatus, ViewerItem } from "@/lib/types";
+import { recordOutcomeSafe } from "@/lib/outcomes";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -218,7 +219,21 @@ export async function POST(req: NextRequest) {
   if (metaSource) applyOptionalMetadata(item, metaSource, posterMediaId);
   else item.media_status = item.mediaId ? "file" : item.sourceUrl ? "link" : undefined;
 
-  await appendItem(item);
+  const started = Date.now();
+  try {
+    await appendItem(item);
+    recordOutcomeSafe({ system: "viewer", action: "ingest", ok: true, method: "POST", latency_ms: Date.now() - started });
+  } catch (err) {
+    recordOutcomeSafe({
+      system: "viewer",
+      action: "ingest",
+      ok: false,
+      method: "POST",
+      error_class: "ingest_failed",
+      latency_ms: Date.now() - started,
+    });
+    throw err;
+  }
   const publicItem = present(item);
   try {
     await publishLive(publicItem);
