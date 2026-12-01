@@ -20,7 +20,7 @@ export function present(item: ViewerItem): PublicItem {
   const media_status = inferMediaStatus(item);
   const kind = inferKind(item);
   if (!item.mediaId && !item.posterId) {
-    return { ...item, media_status, kind };
+    return { ...item, media_status, kind, hasTranscript: Boolean(item.transcriptRef) };
   }
 
   let mediaUrl: string | undefined;
@@ -49,5 +49,6 @@ export function present(item: ViewerItem): PublicItem {
     thumbUrl,
     posterUrl,
     mediaExpiresAt: exp,
+    hasTranscript: Boolean(item.transcriptRef),
   };
 }

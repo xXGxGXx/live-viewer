@@ -1,4 +1,5 @@
 import { loadCanvaQueue, loadSourcingQueue } from "./queues";
+import { loadTranscriptQueue, pendingTranscriptDepth } from "./transcripts";
 import { loadJsonDoc, loadItems, mutateJsonDoc } from "./store";
 import { countErrorsSince, summarizeOutcomes } from "./outcomes";
 
@@ -87,8 +88,7 @@ async function storageUsed(): Promise<StorageCache> {
 
 async function transcriptQueueDepth(): Promise<number> {
   try {
-    const doc = await loadJsonDoc<{ items?: unknown[] }>("viewer/queues/transcripts.json", { items: [] });
-    return Array.isArray(doc.items) ? doc.items.length : 0;
+    return pendingTranscriptDepth(await loadTranscriptQueue());
   } catch {
     return 0;
   }

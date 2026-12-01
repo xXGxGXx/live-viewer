@@ -6,6 +6,7 @@ import { publishLive } from "@/lib/ably-publish";
 import { appendItem, itemsAfter, loadItems, mediaExists, saveMedia } from "@/lib/store";
 import type { MediaStatus, ViewerItem } from "@/lib/types";
 import { recordOutcomeSafe } from "@/lib/outcomes";
+import { enqueueTranscriptJobs, isTranscribable } from "@/lib/transcripts";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -239,6 +240,13 @@ export async function POST(req: NextRequest) {
     await publishLive(publicItem);
   } catch {
     /* live publish is best-effort; the log is the source of truth */
+  }
+  if (isTranscribable(item) && !item.transcriptRef) {
+    try {
+      await enqueueTranscriptJobs([item.id]);
+    } catch {
+      recordOutcomeSafe({ system: "transcripts", action: "queue_write", ok: false, method: "ingest", error_class: "enqueue_failed" });
+    }
   }
   return json({ item: publicItem }, 201);
 }

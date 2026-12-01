@@ -49,7 +49,13 @@ export function middleware(req: NextRequest) {
     pathname === "/api/queues/sourcing/pending" ||
     pathname === "/api/queues/sourcing/decide" ||
     (pathname === "/api/queues/sourcing" && req.method === "GET");
-  if (sourcingContract && isValidIngestAuth(req.headers.get("authorization"))) {
+  const transcriptContract =
+    pathname === "/api/transcripts" ||
+    pathname.startsWith("/api/transcripts/") ||
+    pathname === "/api/queues/transcripts" ||
+    pathname.startsWith("/api/queues/transcripts/") ||
+    pathname.startsWith("/api/download/");
+  if ((sourcingContract || transcriptContract) && isValidIngestAuth(req.headers.get("authorization"))) {
     return withSecurity(NextResponse.next());
   }
 
