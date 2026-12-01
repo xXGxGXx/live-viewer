@@ -26,6 +26,22 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string 
       { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
       { src: "/icon-512-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
+    share_target: {
+      action: `${start}/share`,
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: {
+        title: "title",
+        text: "text",
+        url: "url",
+        files: [
+          {
+            name: "media",
+            accept: ["image/*", "video/*", "audio/*", "image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"],
+          },
+        ],
+      },
+    },
   };
   return new NextResponse(JSON.stringify(manifest), {
     status: 200,

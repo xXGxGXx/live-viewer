@@ -1,6 +1,6 @@
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
-import { NextResponse } from "next/server";
-import { isValidIngestAuth, noIndexHeaders } from "@/lib/auth";
+import { NextRequest, NextResponse } from "next/server";
+import { isViewerOrIngestAuthed, noIndexHeaders } from "@/lib/auth";
 import { recordOutcomeSafe } from "@/lib/outcomes";
 
 export const dynamic = "force-dynamic";
@@ -17,8 +17,8 @@ const ALLOWED_TYPES = [
   "application/octet-stream",
 ];
 
-export async function POST(req: Request) {
-  if (!isValidIngestAuth(req.headers.get("authorization"))) {
+export async function POST(req: NextRequest) {
+  if (!isViewerOrIngestAuthed(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: noIndexHeaders });
   }
 

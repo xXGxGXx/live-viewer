@@ -60,6 +60,16 @@ export function middleware(req: NextRequest) {
   }
 
   const parts = pathname.split("/").filter(Boolean);
+
+  // Page and POST handler cannot share one folder in the App Router.
+  // When the service worker is not in control, rewrite the share POST to the API.
+  if (req.method === "POST" && parts[0] === "v" && parts[2] === "share" && isValidViewerToken(parts[1])) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/api/share/form";
+    url.searchParams.set("token", parts[1]);
+    return withSecurity(NextResponse.rewrite(url));
+  }
+
   let token: string | null = searchParams.get("token");
   if (!token && (parts[0] === "v" || parts[0] === "m") && parts[1]) {
     token = parts[1];
