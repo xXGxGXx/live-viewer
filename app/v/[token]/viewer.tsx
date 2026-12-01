@@ -171,7 +171,7 @@ export default function Viewer({ token }: Props) {
         }
       };
       tick();
-      pollTimer = window.setInterval(tick, 2000);
+      pollTimer = window.setInterval(tick, 10_000);
     };
 
     const startSse = () => {
@@ -213,7 +213,17 @@ export default function Viewer({ token }: Props) {
         recordClientOutcome({ action: "sse_reconnect", ok: false, method: "GET", error_class: "sse_error" });
         es?.close();
         es = null;
-        if (!stopped && visibleRef.current) startPoll();
+        if (!stopped && visibleRef.current) {
+          startPoll();
+          window.setTimeout(() => {
+            if (stopped || !visibleRef.current || es) return;
+            if (pollTimer) {
+              clearInterval(pollTimer);
+              pollTimer = null;
+            }
+            startSse();
+          }, 15_000);
+        }
       };
     };
 

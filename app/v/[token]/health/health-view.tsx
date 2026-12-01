@@ -38,7 +38,7 @@ export default function HealthView({ token }: { token: string }) {
       }
     };
     load();
-    const id = window.setInterval(load, 30_000);
+    const id = window.setInterval(load, 120_000);
     return () => {
       stopped = true;
       window.clearInterval(id);
