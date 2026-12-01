@@ -8,6 +8,7 @@ import { useOverlayHistory } from "./use-overlay-history";
 import { getEndMode, getFavourites, getLastVisit, getPositions, getSeen, haptic, isNewItem, markSeen, setEndModePref, stampLastVisit, toggleFavourites } from "./prefs";
 import SelectBar from "./select-bar";
 import { SHARE_MAX_BYTES, SHARE_MAX_FILES, canShareFiles, fetchDownloadFile, sleep, triggerDownload } from "./select-actions";
+import { installOutcomeFlush, recordClientOutcome } from "./outcomes-beacon";
 
 type Props = { token: string };
 type Conn = "connecting" | "sse" | "ably" | "polling" | "hidden" | "error";
@@ -72,6 +73,7 @@ export default function Viewer({ token }: Props) {
     } catch {
       /* private mode */
     }
+    const detachOutcomes = installOutcomeFlush(token);
     const onHide = () => stampLastVisit();
     const onVis = () => {
       if (document.visibilityState === "hidden") onHide();
@@ -81,8 +83,9 @@ export default function Viewer({ token }: Props) {
     return () => {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pagehide", onHide);
+      detachOutcomes();
     };
-  }, []);
+  }, [token]);
 
   const persistPreview = (on: boolean) => {
     setPreviewOn(on);
@@ -113,11 +116,18 @@ export default function Viewer({ token }: Props) {
   }, []);
 
   const refreshMedia = useCallback(async () => {
-    const res = await fetch(`/api/items?token=${encodeURIComponent(token)}`, { cache: "no-store" });
-    if (!res.ok) throw new Error("media refresh failed");
-    const data = (await res.json()) as { items: PublicItem[] };
-    merge(data.items);
-    return data.items;
+    const started = Date.now();
+    try {
+      const res = await fetch(`/api/items?token=${encodeURIComponent(token)}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("media refresh failed");
+      const data = (await res.json()) as { items: PublicItem[] };
+      merge(data.items);
+      recordClientOutcome({ action: "media_refresh", ok: true, method: "GET", latency_ms: Date.now() - started });
+      return data.items;
+    } catch (err) {
+      recordClientOutcome({ action: "media_refresh", ok: false, method: "GET", error_class: "refresh_failed", latency_ms: Date.now() - started });
+      throw err;
+    }
   }, [merge, token]);
 
   const catchUp = useCallback(async () => {
@@ -173,8 +183,12 @@ export default function Viewer({ token }: Props) {
           /* ignore malformed */
         }
       });
-      es.addEventListener("hello", () => setConn("sse"));
+      es.addEventListener("hello", () => {
+        setConn("sse");
+        recordClientOutcome({ action: "sse_connect", ok: true, method: "GET" });
+      });
       es.onerror = () => {
+        recordClientOutcome({ action: "sse_reconnect", ok: false, method: "GET", error_class: "sse_error" });
         es?.close();
         es = null;
         if (!stopped && visibleRef.current) startPoll();
@@ -842,6 +856,7 @@ function MediaCard({
             type="button"
             onClick={(ev) => {
               ev.stopPropagation();
+              recordClientOutcome({ action: "media_retry", ok: true, method: "tap" });
               onRefresh();
             }}
           >
