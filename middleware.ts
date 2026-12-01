@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { bearerToken, isValidViewerToken, noIndexHeaders } from "@/lib/auth";
+import { bearerToken, isValidIngestAuth, isValidViewerToken, noIndexHeaders } from "@/lib/auth";
 
 const PUBLIC_PATHS = new Set([
   "/robots.txt",
@@ -41,6 +41,15 @@ export function middleware(req: NextRequest) {
   }
 
   if (pathname.startsWith("/api/ingest/") && req.method === "POST") {
+    return withSecurity(NextResponse.next());
+  }
+
+  // Sourcing module may call pending/decide with the ingest secret.
+  const sourcingContract =
+    pathname === "/api/queues/sourcing/pending" ||
+    pathname === "/api/queues/sourcing/decide" ||
+    (pathname === "/api/queues/sourcing" && req.method === "GET");
+  if (sourcingContract && isValidIngestAuth(req.headers.get("authorization"))) {
     return withSecurity(NextResponse.next());
   }
 

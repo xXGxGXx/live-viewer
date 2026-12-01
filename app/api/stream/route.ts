@@ -3,6 +3,7 @@ import { isValidViewerToken, noIndexHeaders } from "@/lib/auth";
 import { present } from "@/lib/present";
 import { itemsAfter } from "@/lib/store";
 import { recordOutcomeSafe } from "@/lib/outcomes";
+import { listPendingSourcing } from "@/lib/queues";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -29,12 +30,28 @@ export async function GET(req: NextRequest) {
 
       send("hello", { ok: true, now: Date.now() });
 
+      let lastQueueAt = "";
+      let ticks = 0;
+      const pushSourcing = async (force = false) => {
+        try {
+          const snap = await listPendingSourcing();
+          if (force || snap.updatedAt !== lastQueueAt) {
+            lastQueueAt = snap.updatedAt;
+            send("sourcing", snap);
+          }
+        } catch {
+          /* keep the item stream alive if the queue read fails */
+        }
+      };
+
       const tick = async () => {
         const fresh = await itemsAfter(lastId || undefined);
         for (const item of fresh) {
           send("item", present(item), item.id);
           lastId = item.id;
         }
+        ticks += 1;
+        if (ticks === 1 || ticks % 4 === 0) await pushSourcing(ticks === 1);
       };
 
       try {
