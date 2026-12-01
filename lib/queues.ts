@@ -22,6 +22,43 @@ export type SourcingQueueRecord = {
   provenance?: string;
   requestedAt: string;
   status: "pending" | "approved" | "rejected";
+  decidedAt?: string;
+  decidedBy?: string;
+  note?: string;
+};
+
+export type PendingSourcingItem = SourcingQueueRecord & { index: number };
+
+export type PendingSourcingSnapshot = {
+  updatedAt: string;
+  count: number;
+  items: PendingSourcingItem[];
+};
+
+export type DecideSourcingInput = {
+  requestId?: string;
+  id?: string;
+  index?: number;
+  decision: "approve" | "reject";
+  note?: string;
+  decidedBy?: string;
+};
+
+export type DecideSourcingResult = {
+  ok: true;
+  decision: "approve" | "reject";
+  item: SourcingQueueRecord;
+  index: number;
+  pending: PendingSourcingSnapshot;
+};
+
+export class SourcingDecideError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "SourcingDecideError";
+    this.status = status;
+  }
 };
 
 export type CanvaQueueRecord = {
@@ -184,4 +221,70 @@ export async function removeQueueRecord(queue: "sourcing" | "canva", requestId: 
     return { updatedAt: now, items };
   });
   return { removed, total: next.items.length };
+}
+
+export function pendingSourcingSnapshot(doc: QueueFile<SourcingQueueRecord>): PendingSourcingSnapshot {
+  const items = doc.items
+    .filter((row) => row.status === "pending")
+    .map((row, i) => ({ ...row, index: i + 1 }));
+  return { updatedAt: doc.updatedAt, count: items.length, items };
+}
+
+export async function listPendingSourcing(): Promise<PendingSourcingSnapshot> {
+  return pendingSourcingSnapshot(await loadSourcingQueue());
+}
+
+/** Decide a pending sourcing record. Locator priority: requestId, then 1-based index into the current pending list, then item id (first pending match). */
+export async function decideSourcing(input: DecideSourcingInput): Promise<DecideSourcingResult> {
+  const decision = input.decision;
+  if (decision !== "approve" && decision !== "reject") {
+    throw new SourcingDecideError(400, "decision must be approve or reject");
+  }
+  const indexNum = typeof input.index === "number" ? Math.trunc(input.index) : Number.NaN;
+  const hasIndex = Number.isFinite(indexNum);
+  if (!input.requestId && !input.id && !hasIndex) {
+    throw new SourcingDecideError(400, "requestId, id, or index is required");
+  }
+
+  const now = new Date().toISOString();
+  let decided: SourcingQueueRecord | null = null;
+  let decidedIndex = 0;
+  let pendingAfter: PendingSourcingSnapshot = { updatedAt: now, count: 0, items: [] };
+
+  await mutateJsonDoc(SOURCING_QUEUE_PATH, emptyQueue<SourcingQueueRecord>(), (doc) => {
+    const pending = doc.items.filter((row) => row.status === "pending");
+    let target: SourcingQueueRecord | undefined;
+    if (input.requestId) {
+      target = doc.items.find((row) => row.requestId === input.requestId);
+    } else if (hasIndex) {
+      if (indexNum < 1 || indexNum > pending.length) {
+        throw new SourcingDecideError(404, "index out of range");
+      }
+      target = pending[indexNum - 1];
+    } else if (input.id) {
+      target = pending.find((row) => row.id === input.id);
+    }
+    if (!target) throw new SourcingDecideError(404, "record not found");
+    if (target.status !== "pending") {
+      throw new SourcingDecideError(409, `already ${target.status}`);
+    }
+    decidedIndex = pending.findIndex((row) => row.requestId === target!.requestId) + 1;
+    const items = doc.items.map((row) => {
+      if (row.requestId !== target!.requestId) return row;
+      decided = {
+        ...row,
+        status: decision === "approve" ? "approved" : "rejected",
+        decidedAt: now,
+        decidedBy: input.decidedBy?.trim().slice(0, 64) || undefined,
+        note: input.note?.trim().slice(0, 500) || undefined,
+      };
+      return decided;
+    });
+    const updated = { updatedAt: now, items };
+    pendingAfter = pendingSourcingSnapshot(updated);
+    return updated;
+  });
+
+  if (!decided) throw new SourcingDecideError(500, "decision did not persist");
+  return { ok: true, decision, item: decided, index: decidedIndex, pending: pendingAfter };
 }

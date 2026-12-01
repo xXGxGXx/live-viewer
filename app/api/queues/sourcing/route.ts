@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isViewerAuthed, noIndexHeaders } from "@/lib/auth";
+import { isViewerAuthed, isViewerOrIngestAuthed, noIndexHeaders } from "@/lib/auth";
 import { recordOutcomeSafe } from "@/lib/outcomes";
 import { enqueueSourcing, loadSourcingQueue, MAX_QUEUE_BATCH, removeQueueRecord } from "@/lib/queues";
 
@@ -18,7 +18,7 @@ function idsFrom(body: unknown): string[] {
 }
 
 export async function GET(req: NextRequest) {
-  if (!isViewerAuthed(req)) return json({ error: "Unauthorized" }, 401);
+  if (!isViewerOrIngestAuthed(req)) return json({ error: "Unauthorized" }, 401);
   const doc = await loadSourcingQueue();
   return json({
     updatedAt: doc.updatedAt,
