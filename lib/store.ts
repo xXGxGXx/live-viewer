@@ -279,6 +279,16 @@ export async function replaceItems(next: ViewerItem[]): Promise<ViewerItem[]> {
   throw new Error(`replaceItems failed after ${MAX_CAS_ATTEMPTS} CAS attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
 }
 
+export async function patchItem(id: string, patch: Partial<ViewerItem>): Promise<ViewerItem | null> {
+  const items = await loadItems();
+  const current = items.find((row) => row.id === id);
+  if (!current) return null;
+  const next: ViewerItem = { ...current, ...patch, id: current.id, createdAt: current.createdAt };
+  if (patch.transcriptRef === "") delete next.transcriptRef;
+  await appendItem(next);
+  return next;
+}
+
 export async function itemsAfter(afterId?: string | null): Promise<ViewerItem[]> {
   const items = await loadItems();
   if (!afterId) return items.slice().reverse();

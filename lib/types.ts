@@ -38,4 +38,6 @@ export type PublicItem = ViewerItem & {
   mediaUrl?: string;
   posterUrl?: string;
   mediaExpiresAt?: number;
+  /** True when a VTT/text transcript is stored for this item. */
+  hasTranscript?: boolean;
 };
