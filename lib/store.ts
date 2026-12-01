@@ -289,6 +289,22 @@ export async function patchItem(id: string, patch: Partial<ViewerItem>): Promise
   return next;
 }
 
+export async function removeItem(id: string): Promise<boolean> {
+  const items = await loadItems();
+  if (!items.some((row) => row.id === id)) return false;
+  const next = items.filter((row) => row.id !== id);
+  await replaceItems(next);
+  const b = await blob();
+  if (b) {
+    try {
+      await b.del(`${ITEM_PREFIX}${id}.json`);
+    } catch {
+      /* record may already be gone */
+    }
+  }
+  return true;
+}
+
 export async function itemsAfter(afterId?: string | null): Promise<ViewerItem[]> {
   const items = await loadItems();
   if (!afterId) return items.slice().reverse();
