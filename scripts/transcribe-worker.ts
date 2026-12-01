@@ -104,13 +104,32 @@ async function processOne(origin: string, secret: string, cmd: string): Promise<
     const wav = resolve(work, "audio.wav");
     const out = resolve(work, "out.json");
     await writeFileP(src, Buffer.from(await dl.arrayBuffer()));
-    const ff = await run("ffmpeg", ["-y", "-i", src, "-ac", "1", "-ar", "16000", "-vn", wav]);
-    if (ff.code !== 0) throw new Error(`ffmpeg failed: ${ff.stderr.slice(-400)}`);
-    const whisper = await run(cmd, [wav, out]);
-    if (whisper.code !== 0) {
-      throw new Error(`whisper failed (${whisper.code}): ${(whisper.stderr || whisper.stdout).slice(0, 400)}`);
+    const probe = await run("ffprobe", [
+      "-v", "error",
+      "-select_streams", "a",
+      "-show_entries", "stream=codec_type",
+      "-of", "csv=p=0",
+      src,
+    ]);
+    const hasAudio = probe.code === 0 && probe.stdout.trim().length > 0;
+    let result: { text?: string; language?: string; segments?: Segment[]; source?: string } = {
+      text: "",
+      language: "en",
+      segments: [],
+      source: "whisper",
+    };
+    if (!hasAudio) {
+      result = { text: "", language: "en", segments: [], source: "whisper-no-audio" };
+    } else {
+      const ff = await run("ffmpeg", ["-y", "-i", src, "-ac", "1", "-ar", "16000", "-vn", wav]);
+      if (ff.code !== 0) throw new Error(`ffmpeg failed: ${ff.stderr.slice(-400)}`);
+      const whisper = await run(cmd, [wav, out]);
+      if (whisper.code !== 0) {
+        throw new Error(`whisper failed (${whisper.code}): ${(whisper.stderr || whisper.stdout).slice(0, 400)}`);
+      }
+      const parsed = JSON.parse(await readFileP(out, "utf8")) as { text?: string; language?: string; segments?: Segment[] };
+      result = { ...parsed, source: "whisper" };
     }
-    const result = JSON.parse(await readFileP(out, "utf8")) as { text?: string; language?: string; segments?: Segment[] };
     const posted = await api(origin, secret, "/api/transcripts", {
       method: "POST",
       body: JSON.stringify({
@@ -119,7 +138,7 @@ async function processOne(origin: string, secret: string, cmd: string): Promise<
         language: result.language || "en",
         text: result.text || "",
         segments: result.segments,
-        source: "whisper",
+        source: result.source || "whisper",
       }),
     });
     if (!posted.ok) throw new Error(`write failed ${posted.status}: ${posted.text.slice(0, 200)}`);

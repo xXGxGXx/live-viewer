@@ -239,11 +239,11 @@ export type SaveTranscriptInput = {
 
 export async function saveTranscript(input: SaveTranscriptInput): Promise<TranscriptRecord> {
   let vtt = (input.vtt || "").trim();
-  let text = (input.text || "").trim();
-  if (!vtt && input.segments?.length) vtt = vttFromSegments(input.segments);
-  if (!vtt && text) vtt = vttFromText(text, input.durationSeconds || 3);
+  let text = typeof input.text === "string" ? input.text.trim() : "";
+  if (!vtt && input.segments) vtt = vttFromSegments(input.segments);
+  else if (!vtt && typeof input.text === "string") vtt = vttFromText(text, input.durationSeconds || 3);
   if (!text && vtt) text = textFromVtt(vtt);
-  if (!vtt) throw new Error("vtt or text is required");
+  if (!vtt) throw new Error("vtt, text, or segments is required");
   if (Buffer.byteLength(vtt, "utf8") > MAX_TRANSCRIPT_BYTES || Buffer.byteLength(text, "utf8") > MAX_TRANSCRIPT_BYTES) {
     throw new Error(`transcript exceeds ${MAX_TRANSCRIPT_BYTES} bytes`);
   }

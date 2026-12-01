@@ -61,7 +61,7 @@ Removes the index entry and clears `transcriptRef` (used to undo a test write).
 
 ## Worker
 
-`scripts/transcribe-worker.ts` claims a job, downloads the file from `GET /api/download/:id` (ingest or viewer auth), converts it to 16 kHz mono WAV with ffmpeg, runs `/workspace/live-viewer-ops/whisper/run.sh` (or `$WHISPER_CMD`) which must write `{ text, language, segments }` JSON, then `POST /api/transcripts`. If no whisper command is installed the worker logs that and exits without failing the queue item's API contract.
+`scripts/transcribe-worker.ts` claims a job, downloads the file from `GET /api/download/:id` (ingest or viewer auth), converts it to 16 kHz mono WAV with ffmpeg, runs `/workspace/live-viewer-ops/whisper/run.sh` (or `$WHISPER_CMD`) which must write `{ text, language, segments }` JSON, then `POST /api/transcripts`. If a clip has no audio stream, the worker writes an empty VTT/text with `source: "whisper-no-audio"` and marks the job done (the five 3s preview clips are video-only). If no whisper command is installed the worker logs that and exits without failing the queue contract.
 
 The live SSE stream emits a `transcript` event when the index `updatedAt` changes (same ~2s cadence as sourcing). The player then loads captions for the open clip; cards show a **CC** badge.
 
