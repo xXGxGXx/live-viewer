@@ -186,6 +186,13 @@ async function unionLog(b: BlobMod, logItems: ViewerItem[]): Promise<ViewerItem[
   }
 }
 
+
+function noteOutcome(event: { action: string; ok: boolean; target?: string; method?: string; error_class?: string; count?: number }): void {
+  void import("./outcomes")
+    .then((mod) => mod.recordOutcomeSafe({ system: "viewer", ...event }))
+    .catch(() => undefined);
+}
+
 export async function loadItems(): Promise<ViewerItem[]> {
   const b = await blob();
   if (!b) return readLocalLog();
@@ -235,6 +242,7 @@ export async function appendItem(item: ViewerItem): Promise<ViewerItem[]> {
   // Item record was written first; recover rather than 500 if the union contains it.
   const recovered = await unionLog(b, (await readBlobLog(b)).items);
   if (recovered.some((x) => x.id === item.id)) return recovered;
+  noteOutcome({ action: "cas_write", ok: false, target: "viewer/events.json", method: "append", error_class: "cas_exhausted", count: MAX_CAS_ATTEMPTS });
   throw new Error(`appendItem failed after ${MAX_CAS_ATTEMPTS} CAS attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
 }
 
@@ -429,6 +437,7 @@ export async function mutateJsonDoc<T>(pathname: string, empty: T, mutator: (cur
       const snapshot = await readBlobJson(b, pathname, empty);
       const next = mutator(snapshot.value);
       await writeBlobJson(b, pathname, next, snapshot.etag);
+      if (attempt > 0) noteOutcome({ action: "cas_write", ok: true, target: pathname, method: "retry", count: attempt });
       return next;
     } catch (err) {
       if (isCasConflict(err)) {
@@ -436,8 +445,10 @@ export async function mutateJsonDoc<T>(pathname: string, empty: T, mutator: (cur
         await sleep(25 * 2 ** Math.min(attempt, 6) + Math.floor(Math.random() * 40));
         continue;
       }
+      noteOutcome({ action: "cas_write", ok: false, target: pathname, method: "write", error_class: "cas_error" });
       throw err;
     }
   }
+  noteOutcome({ action: "cas_write", ok: false, target: pathname, method: "write", error_class: "cas_exhausted", count: MAX_CAS_ATTEMPTS });
   throw new Error(`mutateJsonDoc failed after ${MAX_CAS_ATTEMPTS} CAS attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
 }

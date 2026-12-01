@@ -53,3 +53,7 @@ export function readViewerToken(req: { nextUrl: { searchParams: URLSearchParams 
 export function isViewerAuthed(req: { nextUrl: { searchParams: URLSearchParams }; headers: { get(name: string): string | null } }): boolean {
   return isValidViewerToken(readViewerToken(req));
 }
+
+export function isViewerOrIngestAuthed(req: { nextUrl: { searchParams: URLSearchParams }; headers: { get(name: string): string | null } }): boolean {
+  return isViewerAuthed(req) || isValidIngestAuth(req.headers.get("authorization"));
+}
