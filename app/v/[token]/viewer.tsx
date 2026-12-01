@@ -7,6 +7,7 @@ import MediaPlayer from "./media-player";
 import { useOverlayHistory } from "./use-overlay-history";
 import { getEndMode, getFavourites, getLastVisit, getPositions, getSeen, haptic, isNewItem, markSeen, setEndModePref, stampLastVisit, toggleFavourites } from "./prefs";
 import SelectBar from "./select-bar";
+import PendingSheet, { type PendingSourcingSnapshot } from "./pending-sheet";
 import { SHARE_MAX_BYTES, SHARE_MAX_FILES, canShareFiles, fetchDownloadFile, sleep, triggerDownload } from "./select-actions";
 import { installOutcomeFlush, recordClientOutcome } from "./outcomes-beacon";
 
@@ -53,6 +54,8 @@ export default function Viewer({ token }: Props) {
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [shareOk, setShareOk] = useState(false);
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [pending, setPending] = useState<PendingSourcingSnapshot>({ updatedAt: "", count: 0, items: [] });
   const pullStart = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
@@ -161,6 +164,7 @@ export default function Viewer({ token }: Props) {
         if (stopped || !visibleRef.current) return;
         try {
           await catchUp();
+          await loadPending();
           setConn("polling");
         } catch {
           setConn("error");
@@ -187,6 +191,14 @@ export default function Viewer({ token }: Props) {
         setConn("sse");
         recordClientOutcome({ action: "sse_connect", ok: true, method: "GET" });
       });
+      es.addEventListener("sourcing", (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as PendingSourcingSnapshot;
+          if (typeof data.count === "number" && Array.isArray(data.items)) setPending(data);
+        } catch {
+          /* ignore malformed */
+        }
+      });
       es.onerror = () => {
         recordClientOutcome({ action: "sse_reconnect", ok: false, method: "GET", error_class: "sse_error" });
         es?.close();
@@ -200,6 +212,7 @@ export default function Viewer({ token }: Props) {
         const cfgRes = await fetch(`/api/config?token=${encodeURIComponent(token)}`, { cache: "no-store" });
         const cfg = cfgRes.ok ? ((await cfgRes.json()) as { realtime: string }) : { realtime: "sse" };
         await catchUp();
+        await loadPending();
         if (cfg.realtime === "ably") {
           setMode("ably");
           setConn("ably");
@@ -305,11 +318,13 @@ export default function Viewer({ token }: Props) {
   }, [conn]);
 
   const fileQueue = useMemo(() => items.filter(isFile), [items]);
-  const { open: openOverlay, change: changeOverlay, close: closeOverlay, openSelect, closeSelect } = useOverlayHistory(
+  const { open: openOverlay, change: changeOverlay, close: closeOverlay, openSelect, closeSelect, openPending, closePending } = useOverlayHistory(
     playerId,
     setPlayerId,
     selecting,
     setSelecting,
+    pendingOpen,
+    setPendingOpen,
   );
 
   const showToast = useCallback((message: string) => {
@@ -317,6 +332,17 @@ export default function Viewer({ token }: Props) {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3800);
   }, []);
+
+  const loadPending = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/queues/sourcing/pending?token=${encodeURIComponent(token)}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as PendingSourcingSnapshot;
+      if (typeof data.count === "number" && Array.isArray(data.items)) setPending(data);
+    } catch {
+      /* keep last snapshot */
+    }
+  }, [token]);
 
   const enterSelect = useCallback((ids?: string[]) => {
     if (ids && ids.length) setSelected((prev) => {
@@ -528,6 +554,13 @@ export default function Viewer({ token }: Props) {
           >
             {selecting ? "Cancel select" : "Select"}
           </button>
+          <button
+            type="button"
+            aria-pressed={pendingOpen}
+            onClick={() => (pendingOpen ? closePending() : openPending())}
+          >
+            {pending.count > 0 ? `Pending (${pending.count})` : "Pending"}
+          </button>
         </div>
       </header>
       {items.length === 0 ? (
@@ -630,6 +663,18 @@ export default function Viewer({ token }: Props) {
           }}
         />
       ) : null}
+      <PendingSheet
+        token={token}
+        open={pendingOpen}
+        snapshot={pending}
+        busy={busy}
+        onClose={closePending}
+        onDecided={(next, message) => {
+          setPending(next);
+          showToast(message);
+        }}
+        onError={showToast}
+      />
       {toast ? <div className="toast" role="status">{toast}</div> : null}
       {playerId ? (
         <MediaPlayer
