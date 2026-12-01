@@ -1,4 +1,5 @@
 import { safeEqual } from "./crypto-equal";
+export { safeEqual };
 
 export function viewerToken(): string {
   const t = process.env.VIEWER_TOKEN;
