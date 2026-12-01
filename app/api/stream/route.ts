@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { isValidViewerToken, noIndexHeaders } from "@/lib/auth";
 import { present } from "@/lib/present";
 import { itemsAfter } from "@/lib/store";
+import { recordOutcomeSafe } from "@/lib/outcomes";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -38,12 +39,14 @@ export async function GET(req: NextRequest) {
 
       try {
         await tick();
+        recordOutcomeSafe({ system: "viewer", action: "sse", ok: true, method: "GET" });
         while (!req.signal.aborted) {
           await new Promise((r) => setTimeout(r, 500));
           send("ping", { t: Date.now() });
           await tick();
         }
       } catch {
+        recordOutcomeSafe({ system: "viewer", action: "sse", ok: false, method: "GET", error_class: "sse_failed" });
         try {
           controller.close();
         } catch {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isViewerAuthed, noIndexHeaders } from "@/lib/auth";
+import { recordOutcomeSafe } from "@/lib/outcomes";
 import { enqueueSourcing, loadSourcingQueue, MAX_QUEUE_BATCH, removeQueueRecord } from "@/lib/queues";
 
 export const dynamic = "force-dynamic";
@@ -38,8 +39,15 @@ export async function POST(req: NextRequest) {
   const ids = idsFrom(body);
   if (!ids.length) return json({ error: "ids is required" }, 400);
   if (ids.length > MAX_QUEUE_BATCH) return json({ error: `At most ${MAX_QUEUE_BATCH} ids per request` }, 400);
-  const result = await enqueueSourcing(ids);
-  return json({ ok: true, queue: "sourcing", ...result });
+  const started = Date.now();
+  try {
+    const result = await enqueueSourcing(ids);
+    recordOutcomeSafe({ system: "viewer", action: "queue_write", ok: true, target: "sourcing", method: "POST", latency_ms: Date.now() - started });
+    return json({ ok: true, queue: "sourcing", ...result });
+  } catch (err) {
+    recordOutcomeSafe({ system: "viewer", action: "queue_write", ok: false, target: "sourcing", method: "POST", error_class: "queue_failed", latency_ms: Date.now() - started });
+    throw err;
+  }
 }
 
 export async function DELETE(req: NextRequest) {
