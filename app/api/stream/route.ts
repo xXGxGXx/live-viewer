@@ -34,6 +34,8 @@ export async function GET(req: NextRequest) {
       let lastQueueAt = "";
       let lastTranscriptAt = "";
       let ticks = 0;
+      const TICK_MS = 5_000;
+      const SIDE_EVERY = 2; // sourcing + transcript index every 10s
       const pushSourcing = async (force = false) => {
         try {
           const snap = await listPendingSourcing();
@@ -64,7 +66,7 @@ export async function GET(req: NextRequest) {
           lastId = item.id;
         }
         ticks += 1;
-        if (ticks === 1 || ticks % 4 === 0) {
+        if (ticks === 1 || ticks % SIDE_EVERY === 0) {
           await pushSourcing(ticks === 1);
           await pushTranscripts(ticks === 1);
         }
@@ -74,7 +76,7 @@ export async function GET(req: NextRequest) {
         await tick();
         recordOutcomeSafe({ system: "viewer", action: "sse", ok: true, method: "GET" });
         while (!req.signal.aborted) {
-          await new Promise((r) => setTimeout(r, 500));
+          await new Promise((r) => setTimeout(r, TICK_MS));
           send("ping", { t: Date.now() });
           await tick();
         }

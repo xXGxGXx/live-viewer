@@ -6,6 +6,11 @@ import { countErrorsSince, summarizeOutcomes } from "./outcomes";
 export const HEARTBEAT_PATH = "viewer/health/heartbeats.json";
 export const STORAGE_CACHE_PATH = "viewer/health/storage-cache.json";
 export const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
+/** How often a beat is actually written to Blob. 5-minute pings no-op until this elapses. Override with HEARTBEAT_PERSIST_MS. Default 30 minutes so Hobby's 2k advanced-ops cap is not burned by the pinger alone. */
+export const HEARTBEAT_PERSIST_MS = Math.max(
+  HEARTBEAT_INTERVAL_MS,
+  Number(process.env.HEARTBEAT_PERSIST_MS || 30 * 60 * 1000) || 30 * 60 * 1000,
+);
 const STORAGE_CACHE_MS = 5 * 60 * 1000;
 const WEEK_MS = 7 * 24 * 3_600_000;
 
@@ -26,8 +31,9 @@ export async function recordHeartbeat(at = Date.now()): Promise<HeartbeatFile> {
   return mutateJsonDoc(HEARTBEAT_PATH, emptyBeats(), (doc) => {
     const cutoff = at - WEEK_MS - HEARTBEAT_INTERVAL_MS;
     const beats = (doc.beats || []).filter((t) => t >= cutoff);
-    if (!beats.length || at - beats[beats.length - 1] >= 30_000) beats.push(at);
-    return { intervalMs: HEARTBEAT_INTERVAL_MS, beats };
+    const persistMs = HEARTBEAT_PERSIST_MS;
+    if (!beats.length || at - beats[beats.length - 1] >= persistMs) beats.push(at);
+    return { intervalMs: persistMs, beats };
   });
 }
 

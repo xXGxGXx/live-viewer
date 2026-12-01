@@ -93,30 +93,74 @@ function withLocalLock<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function readBlobLog(b: BlobMod): Promise<LogSnapshot> {
+type CachedJson = { etag: string | null; text: string };
+
+const jsonCache = new Map<string, CachedJson>();
+
+function cacheGet(pathname: string): CachedJson | undefined {
+  return jsonCache.get(pathname);
+}
+
+function cacheSet(pathname: string, etag: string | null, text: string): void {
+  jsonCache.set(pathname, { etag, text });
+}
+
+function cacheClear(pathname: string): void {
+  jsonCache.delete(pathname);
+}
+
+async function headEtag(b: BlobMod, pathname: string): Promise<string | null> {
   try {
-    const result = await b.get(LOG_PATH, { access: "private", useCache: false });
+    const info = await b.head(pathname);
+    return strongEtag(info.etag);
+  } catch {
+    return null;
+  }
+}
+
+/** Read a private JSON blob. Prefer a cached ETag + head() so unchanged hot-path polls skip get() and list(). */
+async function readBlobText(
+  b: BlobMod,
+  pathname: string,
+  opts?: { needStrongEtag?: boolean },
+): Promise<{ text: string; etag: string | null }> {
+  const cached = cacheGet(pathname);
+  if (cached?.etag) {
+    const current = await headEtag(b, pathname);
+    if (current && current === cached.etag) return { text: cached.text, etag: current };
+  }
+  try {
+    const result = await b.get(pathname, { access: "private", useCache: false });
     if (!result || result.statusCode !== 200 || !result.stream) {
-      return { items: [], etag: strongEtag(result?.blob?.etag) };
+      const etag = strongEtag(result?.blob?.etag);
+      cacheSet(pathname, etag, "");
+      return { text: "", etag };
     }
-    // get() often returns a weak ETag (W/"..."); ifMatch requires the strong tag from head().
     let etag = strongEtag(result.blob.etag, result.headers.get("etag"));
-    try {
-      const info = await b.head(LOG_PATH);
-      etag = strongEtag(info.etag) || etag;
-    } catch {
-      /* keep get() etag */
+    const text = await new Response(result.stream).text();
+    // get() often returns a weak ETag (W/"..."); ifMatch requires the strong tag from head().
+    if (opts?.needStrongEtag) {
+      const strong = await headEtag(b, pathname);
+      if (strong) etag = strong;
     }
-    const body = await new Response(result.stream).text();
-    if (!body) return { items: [], etag };
-    const data = JSON.parse(body) as unknown;
-    const items = Array.isArray(data) ? (data as ViewerItem[]) : [];
-    return { items, etag };
+    cacheSet(pathname, etag, text);
+    return { text, etag };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("404") || msg.toLowerCase().includes("not found")) return { items: [], etag: null };
+    if (msg.includes("404") || msg.toLowerCase().includes("not found")) {
+      cacheSet(pathname, null, "");
+      return { text: "", etag: null };
+    }
     throw err;
   }
+}
+
+async function readBlobLog(b: BlobMod, opts?: { needStrongEtag?: boolean }): Promise<LogSnapshot> {
+  const { text, etag } = await readBlobText(b, LOG_PATH, opts);
+  if (!text) return { items: [], etag };
+  const data = JSON.parse(text) as unknown;
+  const items = Array.isArray(data) ? (data as ViewerItem[]) : [];
+  return { items, etag };
 }
 
 async function writeBlobLog(b: BlobMod, items: ViewerItem[], etag: string | null): Promise<void> {
@@ -127,12 +171,18 @@ async function writeBlobLog(b: BlobMod, items: ViewerItem[], etag: string | null
     contentType: "application/json",
     cacheControlMaxAge: 0,
   };
-  if (etag) {
-    await b.put(LOG_PATH, body, { ...base, ifMatch: etag });
-    return;
+  try {
+    if (etag) {
+      await b.put(LOG_PATH, body, { ...base, ifMatch: etag });
+    } else {
+      // First write (or missing etag): only succeed if the object does not already exist.
+      await b.put(LOG_PATH, body, { ...base, allowOverwrite: false });
+    }
+    cacheSet(LOG_PATH, null, body);
+  } catch (err) {
+    cacheClear(LOG_PATH);
+    throw err;
   }
-  // First write (or missing etag): only succeed if the object does not already exist.
-  await b.put(LOG_PATH, body, { ...base, allowOverwrite: false });
 }
 
 async function writeItemRecord(b: BlobMod, item: ViewerItem): Promise<void> {
@@ -193,11 +243,14 @@ function noteOutcome(event: { action: string; ok: boolean; target?: string; meth
     .catch(() => undefined);
 }
 
-export async function loadItems(): Promise<ViewerItem[]> {
+export async function loadItems(opts?: { recover?: boolean }): Promise<ViewerItem[]> {
   const b = await blob();
   if (!b) return readLocalLog();
   const { items } = await readBlobLog(b);
-  return unionLog(b, items);
+  // list() is an advanced Blob operation. Do not union item records on the hot
+  // path (SSE, /api/items, health). Recover only after a failed CAS append.
+  if (opts?.recover) return unionLog(b, items);
+  return newestFirst(items);
 }
 
 export async function appendItem(item: ViewerItem): Promise<ViewerItem[]> {
@@ -221,7 +274,7 @@ export async function appendItem(item: ViewerItem): Promise<ViewerItem[]> {
       // CAS only on the assembled log + this item. Do not list() here:
       // Blob list can lag and would hide concurrent records from a stale snapshot
       // if the write also lost a compare-and-swap.
-      const snapshot = await readBlobLog(b);
+      const snapshot = await readBlobLog(b, { needStrongEtag: true });
       const next = mergeById(snapshot.items, [item]);
       await writeBlobLog(b, next, snapshot.etag);
       const verify = await readBlobLog(b);
@@ -259,7 +312,7 @@ export async function replaceItems(next: ViewerItem[]): Promise<ViewerItem[]> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
     try {
-      const snapshot = await readBlobLog(b);
+      const snapshot = await readBlobLog(b, { needStrongEtag: true });
       await writeBlobLog(b, items, snapshot.etag);
       if (items.length === 0) {
         await deleteItemRecords(b);
@@ -402,27 +455,10 @@ async function writeLocalJson<T>(pathname: string, value: T): Promise<void> {
   await writeFile(full, JSON.stringify(value, null, 2));
 }
 
-async function readBlobJson<T>(b: BlobMod, pathname: string, empty: T): Promise<JsonDocSnapshot<T>> {
-  try {
-    const result = await b.get(pathname, { access: "private", useCache: false });
-    if (!result || result.statusCode !== 200 || !result.stream) {
-      return { value: empty, etag: strongEtag(result?.blob?.etag) };
-    }
-    let etag = strongEtag(result.blob.etag, result.headers.get("etag"));
-    try {
-      const info = await b.head(pathname);
-      etag = strongEtag(info.etag) || etag;
-    } catch {
-      /* keep get() etag */
-    }
-    const body = await new Response(result.stream).text();
-    if (!body) return { value: empty, etag };
-    return { value: JSON.parse(body) as T, etag };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("404") || msg.toLowerCase().includes("not found")) return { value: empty, etag: null };
-    throw err;
-  }
+async function readBlobJson<T>(b: BlobMod, pathname: string, empty: T, opts?: { needStrongEtag?: boolean }): Promise<JsonDocSnapshot<T>> {
+  const { text, etag } = await readBlobText(b, pathname, opts);
+  if (!text) return { value: empty, etag };
+  return { value: JSON.parse(text) as T, etag };
 }
 
 async function writeBlobJson<T>(b: BlobMod, pathname: string, value: T, etag: string | null): Promise<void> {
@@ -433,11 +469,17 @@ async function writeBlobJson<T>(b: BlobMod, pathname: string, value: T, etag: st
     contentType: "application/json",
     cacheControlMaxAge: 0,
   };
-  if (etag) {
-    await b.put(pathname, body, { ...base, ifMatch: etag });
-    return;
+  try {
+    if (etag) {
+      await b.put(pathname, body, { ...base, ifMatch: etag });
+    } else {
+      await b.put(pathname, body, { ...base, allowOverwrite: false });
+    }
+    cacheSet(pathname, null, body);
+  } catch (err) {
+    cacheClear(pathname);
+    throw err;
   }
-  await b.put(pathname, body, { ...base, allowOverwrite: false });
 }
 
 export async function loadJsonDoc<T>(pathname: string, empty: T): Promise<T> {
@@ -460,8 +502,10 @@ export async function mutateJsonDoc<T>(pathname: string, empty: T, mutator: (cur
   let lastErr: unknown;
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
     try {
-      const snapshot = await readBlobJson(b, pathname, empty);
+      const snapshot = await readBlobJson(b, pathname, empty, { needStrongEtag: true });
+      const before = JSON.stringify(snapshot.value);
       const next = mutator(snapshot.value);
+      if (JSON.stringify(next) === before) return snapshot.value;
       await writeBlobJson(b, pathname, next, snapshot.etag);
       if (attempt > 0) noteOutcome({ action: "cas_write", ok: true, target: pathname, method: "retry", count: attempt });
       return next;

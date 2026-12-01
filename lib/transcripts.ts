@@ -157,30 +157,38 @@ export async function enqueueTranscriptJobs(ids: string[]): Promise<TranscriptEn
   return result;
 }
 
+function isClaimable(row: TranscriptJob, now: number, staleMs: number): boolean {
+  if (row.status === "pending") return true;
+  return Boolean(
+    row.status === "processing" &&
+      row.startedAt &&
+      now - Date.parse(row.startedAt) > staleMs,
+  );
+}
+
 export async function claimTranscriptJob(worker: string, staleMs = STALE_CLAIM_MS): Promise<TranscriptJob | null> {
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
+  const peek = await loadTranscriptQueue();
+  if (!peek.items.some((row) => isClaimable(row, now, staleMs))) return null;
   let claimed: TranscriptJob | null = null;
   await mutateJsonDoc(TRANSCRIPT_QUEUE_PATH, emptyQueue(), (doc) => {
     const items = doc.items.map((row) => {
       if (claimed) return row;
-      const stale =
-        row.status === "processing" &&
-        row.startedAt &&
-        now - Date.parse(row.startedAt) > staleMs;
-      if (row.status === "pending" || stale) {
+      if (isClaimable(row, now, staleMs)) {
         claimed = {
           ...row,
           status: "processing",
           startedAt: nowIso,
           worker: worker.trim().slice(0, 64) || "worker",
           attempts: (row.attempts || 0) + 1,
-          error: stale ? "reclaimed stale lease" : row.error,
+          error: row.status === "processing" ? "reclaimed stale lease" : row.error,
         };
         return claimed;
       }
       return row;
     });
+    if (!claimed) return doc;
     return { updatedAt: nowIso, items };
   });
   return claimed;
