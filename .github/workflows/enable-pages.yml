@@ -11,11 +11,15 @@ jobs:
   enable:
     runs-on: ubuntu-latest
     steps:
-      - name: Enable GitHub Pages via API
+      - name: Enable GitHub Pages via API with repo secret
         env:
-          GH_API_TOKEN: ${{ github.token }}
+          GH_API_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
           set -uo pipefail
+          if [ -z "${GH_API_TOKEN}" ]; then
+            echo "secrets.GH_TOKEN is not set; cannot call the Pages API as a user token"
+            exit 1
+          fi
           api="https://api.github.com/repos/${GITHUB_REPOSITORY}/pages"
           body='{"source":{"branch":"main","path":"/"}}'
 
