@@ -26,9 +26,20 @@ header{position:sticky;top:0;z-index:20;display:flex;flex-direction:column;gap:8
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
 .dot.live{animation:pulse 2s infinite}
 h1{margin:0;font-size:16px;font-weight:700}
-#refreshBtn,select,input[type="search"]{min-height:44px;font:inherit;font-size:16px;color:var(--text);background:#1a1a1a;border:1px solid #333;border-radius:8px}
+#refreshBtn,#micBtn,#goBtn,select,input[type="search"],input[type="text"]{min-height:44px;font:inherit;font-size:16px;color:var(--text);background:#1a1a1a;border:1px solid #333;border-radius:8px}
 #refreshBtn{min-width:44px;padding:0 14px;cursor:pointer;font-weight:600}
 #refreshBtn:disabled{opacity:.5;cursor:default}
+#micBtn,#goBtn{min-width:44px;padding:0 12px;cursor:pointer;font-weight:600}
+#micBtn[aria-pressed="true"]{background:var(--danger);border-color:var(--danger);color:#fff}
+#micBtn[hidden]{display:none}
+#cmd{flex:1 1 160px;min-width:140px;padding:0 12px}
+#cmdForm{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+#cmdStatus{font-size:13px;color:var(--muted);line-height:1.3}
+#cmdStatus:empty{display:none}
+#cmdStatus.bad{color:#ffc9d1}
+#filters summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px;font-weight:600;color:var(--muted)}
+#filters .fgrid select{flex:1 1 44%;min-width:0}
+@media(min-width:700px){#filters .fgrid select{flex:0 1 auto}}
 #search{flex:1 1 160px;min-width:140px;padding:0 12px}
 select{padding:0 8px;flex:0 1 auto;max-width:100%}
 .status{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:13px;color:var(--muted)}
@@ -46,7 +57,9 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
 .badge{position:absolute;top:6px;right:6px;background:var(--danger);color:#fff;font-size:10px;font-weight:700;padding:3px 6px;border-radius:4px;letter-spacing:.2px;max-width:calc(100% - 12px);line-height:1.2}
 #player{position:fixed;inset:0;z-index:50;background:#000;display:none;flex-direction:column}
 #player.open{display:flex}
-#player video{width:100%;height:100%;object-fit:contain;background:#000}
+#player video,#player img#pimg{width:100%;height:100%;object-fit:contain;background:#000}
+#player video[hidden],#player img#pimg[hidden]{display:none}
+#player.imgmode .pchrome.bottom{display:none}
 .pchrome{position:absolute;left:0;right:0;display:flex;align-items:center;gap:12px;padding:10px 14px;background:linear-gradient(to bottom,rgba(0,0,0,.8),transparent);z-index:2}
 .pchrome.top{top:0}
 .pchrome.bottom{bottom:0;background:linear-gradient(to top,rgba(0,0,0,.8),transparent);flex-direction:column;align-items:stretch}
@@ -76,11 +89,27 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
   <div class="row controls">
     <label class="sr-only" for="search">Search titles or sources</label>
     <input id="search" type="search" placeholder="Search titles or sources" autocomplete="off" enterkeyhint="search">
-    <label class="sr-only" for="filter">Filter by source</label>
-    <select id="filter" aria-label="Filter by source"><option value="">All sources</option></select>
-    <label class="sr-only" for="sort">Sort</label>
-    <select id="sort" aria-label="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
   </div>
+  <form id="cmdForm" autocomplete="off">
+    <label class="sr-only" for="cmd">Command</label>
+    <input id="cmd" type="text" placeholder="Command, e.g. show images" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button type="button" id="micBtn" aria-label="Speak a command" aria-pressed="false" title="Speak a command (uses your browser's speech recognition)" hidden>Mic</button>
+    <button type="submit" id="goBtn" aria-label="Run command">Go</button>
+  </form>
+  <div id="cmdStatus" role="status" aria-live="polite"></div>
+  <details id="filters">
+    <summary id="filtersSummary">Filters</summary>
+    <div class="row controls fgrid">
+      <label class="sr-only" for="typeFilter">Filter by type</label>
+      <select id="typeFilter" aria-label="Filter by type"><option value="">All types</option><option value="video">Video</option><option value="image">Image</option><option value="gif">GIF</option><option value="link">Link</option></select>
+      <label class="sr-only" for="filter">Filter by source</label>
+      <select id="filter" aria-label="Filter by source"><option value="">All sources</option></select>
+      <label class="sr-only" for="genFilter">Filter by generator</label>
+      <select id="genFilter" aria-label="Filter by generator"><option value="">All generators</option></select>
+      <label class="sr-only" for="sort">Sort</label>
+      <select id="sort" aria-label="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
+    </div>
+  </details>
   <div id="banner" class="banner" hidden role="status" aria-live="polite"></div>
 </header>
 <div id="grid"></div>
@@ -88,6 +117,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
 <div id="player" role="dialog" aria-modal="true" aria-labelledby="pTitle" hidden>
   <div class="pchrome top"><button type="button" id="closeBtn" aria-label="Close player">&#10005;</button><div class="ptitle" id="pTitle"></div></div>
   <video id="vid" playsinline muted preload="metadata"></video>
+  <img id="pimg" alt="" hidden>
   <div class="pchrome bottom"><div class="scrub" id="scrub" role="slider" aria-label="Playback position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div class="scrub-track"><div class="scrub-fill" id="scrubFill"></div></div></div></div>
 </div>
 <script>
@@ -132,6 +162,14 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
   var searchEl=document.getElementById('search');
   var filterEl=document.getElementById('filter');
   var sortEl=document.getElementById('sort');
+  var typeEl=document.getElementById('typeFilter');
+  var genEl=document.getElementById('genFilter');
+  var cmdEl=document.getElementById('cmd');
+  var cmdForm=document.getElementById('cmdForm');
+  var cmdStatus=document.getElementById('cmdStatus');
+  if(window.innerWidth>=700)document.getElementById('filters').open=true;
+  var micBtn=document.getElementById('micBtn');
+  var pimg=document.getElementById('pimg');
   var refreshBtn=document.getElementById('refreshBtn');
   var dot=document.getElementById('dot');
 
@@ -159,6 +197,21 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
   }
   function isLink(it){return !!(it && it.mediaType==='link' && safeUrl(it.mediaUrl));}
   function isVideo(it){return !!(it && it.mediaType && it.mediaType.indexOf('video')===0 && safeUrl(it.mediaUrl));}
+  function itemType(it){
+    var mt=String((it&&it.mediaType)||'').toLowerCase();
+    var u=String((it&&it.mediaUrl)||'').split(/[?#]/)[0].toLowerCase();
+    if(mt==='link')return 'link';
+    if(mt.indexOf('video')===0)return 'video';
+    if(mt==='gif'||mt==='image/gif'||/\.gif$/.test(u))return 'gif';
+    if(mt.indexOf('image')===0)return 'image';
+    return '';
+  }
+  function isImage(it){
+    var t=itemType(it);
+    return !!(it && (t==='image'||t==='gif') && safeUrl(it.mediaUrl));
+  }
+  function srcOf(it){return (it&&(it.source||it.category))||'';}
+  function genOf(it){return (it&&it.generator)||'';}
   function itemById(id){
     for(var i=0;i<items.length;i++)if(items[i].id===id)return items[i];
     return null;
@@ -202,6 +255,8 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
     return {
       q:(searchEl.value||'').trim().toLowerCase(),
       cat:filterEl.value||'',
+      type:typeEl.value||'',
+      gen:genEl.value||'',
       sort:sortEl.value||'newest'
     };
   }
@@ -209,42 +264,63 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
     var q=currentQuery();
     var list=items.slice();
     if(q.cat){
-      list=list.filter(function(it){return (it.category||'')===q.cat;});
+      list=list.filter(function(it){return srcOf(it)===q.cat;});
+    }
+    if(q.type){
+      list=list.filter(function(it){return itemType(it)===q.type;});
+    }
+    if(q.gen){
+      list=list.filter(function(it){return q.gen==='__none__'?!genOf(it):genOf(it)===q.gen;});
     }
     if(q.q){
       list=list.filter(function(it){
-        var hay=((it.title||'')+' '+(it.category||'')+' '+(it.code||'')+' '+(it.id||'')).toLowerCase();
+        var hay=((it.title||'')+' '+(it.category||'')+' '+srcOf(it)+' '+genOf(it)+' '+(it.code||'')+' '+(it.id||'')).toLowerCase();
         return hay.indexOf(q.q)>=0;
       });
     }
     if(q.sort==='oldest')list=list.slice().reverse();
     return list;
   }
-  function syncFilterOptions(){
-    var cats=[];
+  function fillSelect(sel,values,extra){
+    var prev=sel.value;
+    while(sel.options.length>1)sel.remove(1);
     var seen={};
+    for(var j=0;j<values.length;j++){
+      seen[values[j]]=1;
+      var opt=document.createElement('option');
+      opt.value=values[j];
+      opt.textContent=values[j];
+      sel.appendChild(opt);
+    }
+    if(extra){
+      var o2=document.createElement('option');
+      o2.value=extra.value;
+      o2.textContent=extra.label;
+      sel.appendChild(o2);
+      seen[extra.value]=1;
+    }
+    if(prev && seen[prev])sel.value=prev;
+    else sel.value='';
+  }
+  function syncFilterOptions(){
+    var cats=[],seenC={},gens=[],seenG={},anyNoGen=false;
     for(var i=0;i<items.length;i++){
-      var c=items[i].category||'';
-      if(!c||seen[c])continue;
-      seen[c]=1;cats.push(c);
+      var c=srcOf(items[i]);
+      if(c&&!seenC[c]){seenC[c]=1;cats.push(c);}
+      var g=genOf(items[i]);
+      if(!g)anyNoGen=true;
+      else if(!seenG[g]){seenG[g]=1;gens.push(g);}
     }
     cats.sort();
-    var prev=filterEl.value;
-    while(filterEl.options.length>1)filterEl.remove(1);
-    for(var j=0;j<cats.length;j++){
-      var opt=document.createElement('option');
-      opt.value=cats[j];
-      opt.textContent=cats[j];
-      filterEl.appendChild(opt);
-    }
-    if(prev && seen[prev])filterEl.value=prev;
-    else filterEl.value='';
+    gens.sort();
+    fillSelect(filterEl,cats,null);
+    fillSelect(genEl,gens,anyNoGen&&gens.length?{value:'__none__',label:'None / Unknown'}:null);
   }
 
   function thumbNode(it){
     var wrap=document.createElement('div');
     wrap.className='thumb';
-    var poster=safeUrl(it.posterUrl||it.thumbUrl||'');
+    var poster=safeUrl(it.posterUrl||it.thumbUrl||'')||(isImage(it)?safeUrl(it.mediaUrl):'');
     if(isVideo(it)){
       var v=document.createElement('video');
       v.src=safeUrl(it.mediaUrl);
@@ -261,7 +337,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
     }else{
       var ph=document.createElement('div');
       ph.className='ph';
-      ph.textContent='link';
+      ph.textContent=itemType(it)||'link';
       wrap.appendChild(ph);
     }
     return wrap;
@@ -270,6 +346,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
   function render(){
     view=getView();
     updateStatus();
+    updateFiltersSummary();
     grid.replaceChildren();
     if(!items.length){
       emptyMsg.textContent=navigator.onLine===false?"You're offline and the list couldn't be loaded.":'No media yet.';
@@ -333,15 +410,31 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
     return [document.getElementById('closeBtn'), vid].filter(function(el){return el && el.offsetParent!==null;});
   }
   function openPlayer(it){
-    if(!isVideo(it))return;
+    var asImage=isImage(it);
+    if(!asImage && !isVideo(it))return;
     lastFocused=document.activeElement;
     curId=it.id;
     pTitle.textContent=it.title||'';
-    var poster=safeUrl(it.posterUrl||it.thumbUrl||'');
-    if(poster)vid.poster=poster;else vid.removeAttribute('poster');
-    vid.src=safeUrl(it.mediaUrl);
-    vid.muted=true;
-    vid.play().catch(function(){});
+    if(asImage){
+      vid.pause();
+      try{vid.removeAttribute('src');vid.load();}catch(e){}
+      vid.hidden=true;
+      pimg.alt=it.title||'';
+      pimg.src=safeUrl(it.mediaUrl);
+      pimg.hidden=false;
+      player.classList.add('imgmode');
+    }else{
+      pimg.hidden=true;
+      pimg.removeAttribute('src');
+      pimg.alt='';
+      player.classList.remove('imgmode');
+      vid.hidden=false;
+      var poster=safeUrl(it.posterUrl||it.thumbUrl||'');
+      if(poster)vid.poster=poster;else vid.removeAttribute('poster');
+      vid.src=safeUrl(it.mediaUrl);
+      vid.muted=true;
+      vid.play().catch(function(){});
+    }
     player.hidden=false;
     player.classList.add('open');
     document.getElementById('closeBtn').focus();
@@ -353,6 +446,11 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
     player.hidden=true;
     vid.pause();
     try{vid.removeAttribute('src');vid.load();}catch(e){}
+    pimg.hidden=true;
+    pimg.removeAttribute('src');
+    pimg.alt='';
+    vid.hidden=false;
+    player.classList.remove('imgmode');
     log('close',curId);
     curId=null;
     if(lastFocused && typeof lastFocused.focus==='function'){
@@ -364,9 +462,9 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
     if(i<0||i>=view.length)return;
     var it=view[i];
     if(isLink(it))return;
-    if(isVideo(it))openPlayer(it);
+    if(isVideo(it)||isImage(it))openPlayer(it);
     else{
-      // Non-link, non-video: do not open a black player
+      // Not a playable video or viewable image: do not open a black player
       return;
     }
   }
@@ -445,7 +543,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
       }
       if(e.key==='ArrowRight'){var i=viewIndexOfId(curId);var n=nextPlayable(i,1);if(n>=0)openAtViewIndex(n);return;}
       if(e.key==='ArrowLeft'){var i2=viewIndexOfId(curId);var p=nextPlayable(i2,-1);if(p>=0)openAtViewIndex(p);return;}
-      if(e.key===' '){e.preventDefault();vid.paused?vid.play():vid.pause();return;}
+      if(e.key===' '){e.preventDefault();if(!pimg.hidden)return;vid.paused?vid.play():vid.pause();return;}
       return;
     }
     if(e.key==='Escape' && searchEl.value && document.activeElement===searchEl){
@@ -548,7 +646,197 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
   searchEl.addEventListener('search',onSearch);
   searchEl.addEventListener('change',onSearch);
   filterEl.addEventListener('change',function(){render();});
+  typeEl.addEventListener('change',function(){render();});
+  genEl.addEventListener('change',function(){render();});
   sortEl.addEventListener('change',function(){render();});
+
+  /* ---- Command box + voice (local parsing; speech recognition is the browser's own feature) ---- */
+  function norm(t){
+    return String(t||'').toLowerCase().replace(/[^a-z0-9+\- ]+/g,' ').replace(/\s+/g,' ').trim();
+  }
+  function compact(t){return norm(t).replace(/[^a-z0-9]/g,'');}
+  function lev(a,b){
+    var m=a.length,n=b.length,i,j,prev=[],prev2=[],cur;
+    for(j=0;j<=n;j++)prev[j]=j;
+    for(i=1;i<=m;i++){
+      cur=[i];
+      for(j=1;j<=n;j++){
+        cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a.charAt(i-1)===b.charAt(j-1)?0:1));
+        if(i>1&&j>1&&a.charAt(i-1)===b.charAt(j-2)&&a.charAt(i-2)===b.charAt(j-1))cur[j]=Math.min(cur[j],prev2[j-2]+1);
+      }
+      prev2=prev;prev=cur;
+    }
+    return prev[n];
+  }
+  // Best fuzzy match of a spoken/typed name against a select's options. Returns {value,label,score} or null.
+  function matchOption(sel,name){
+    var q=compact(name);
+    if(!q)return null;
+    var best=null;
+    for(var i=0;i<sel.options.length;i++){
+      var o=sel.options[i];
+      if(!o.value||o.value==='__none__')continue;
+      var c=compact(o.textContent);
+      var score=0;
+      if(c===q)score=100;
+      else if(q.length>=3&&(c.indexOf(q)===0||q.indexOf(c)===0))score=85;
+      else if(q.length>=3&&(c.indexOf(q)>=0||q.indexOf(c)>=0))score=70;
+      else{
+        var d=lev(q,c);
+        var tol=q.length>=8?2:(q.length>=4?1:0);
+        if(d<=tol)score=60-d;
+      }
+      if(score&&(!best||score>best.score))best={value:o.value,label:o.textContent,score:score};
+    }
+    return best;
+  }
+  function resetFilters(){
+    searchEl.value='';
+    filterEl.value='';
+    typeEl.value='';
+    genEl.value='';
+  }
+  function describeActive(){
+    var parts=[],q=currentQuery();
+    if(q.q)parts.push('search \u201c'+searchEl.value.trim()+'\u201d');
+    if(q.type)parts.push('type '+typeEl.options[typeEl.selectedIndex].textContent);
+    if(q.cat)parts.push('source '+filterEl.options[filterEl.selectedIndex].textContent);
+    if(q.gen)parts.push('generator '+genEl.options[genEl.selectedIndex].textContent);
+    return parts.length?parts.join(', '):'no filters';
+  }
+  function updateFiltersSummary(){
+    var q=currentQuery(),n=0;
+    if(q.cat)n++;
+    if(q.type)n++;
+    if(q.gen)n++;
+    document.getElementById('filtersSummary').textContent=n?'Filters ('+n+' active)':'Filters';
+  }
+  function setCmdStatus(msg,bad){
+    cmdStatus.textContent=msg;
+    cmdStatus.className=bad?'bad':'';
+  }
+  var TYPE_RE=/\b(images?|pictures?|pics?|photos?|videos?|clips?|gifs?|jiffs?|jifs?|links?)\b/;
+  function typeFromWord(w){
+    if(/^(image|picture|pic|photo)/.test(w))return 'image';
+    if(/^(video|clip)/.test(w))return 'video';
+    if(/^(gif|jif)/.test(w))return 'gif';
+    return 'link';
+  }
+  // Returns {ok:boolean,message:string}. Always re-renders when something was applied.
+  function parseCommand(text){
+    var t=norm(text),done=[],m;
+    if(!t)return {ok:false,message:'Type or say a command, e.g. \u201cshow images\u201d.'};
+    if(/^(?:show |display )?(?:all|everything)(?: items)?$|^(?:clear|reset|remove)(?: all| the)?(?: filters?| search)?$|^no filters?$/.test(t)){
+      resetFilters();
+      return {ok:true,message:'Cleared all filters.'};
+    }
+    m=t.match(/^(?:search(?: for)?|find|look for|query)\s+(.+)$/);
+    if(m){
+      searchEl.value=m[1];
+      return {ok:true,message:'Search set to \u201c'+m[1]+'\u201d.'};
+    }
+    if(/^(?:sort )?newest(?: first)?$/.test(t)){sortEl.value='newest';return {ok:true,message:'Sorted newest first.'};}
+    if(/^(?:sort )?oldest(?: first)?$/.test(t)){sortEl.value='oldest';return {ok:true,message:'Sorted oldest first.'};}
+    var rest=t,name='',kind='',pre='';
+    var takeType=function(str){
+      var tm=str.match(TYPE_RE);
+      if(!tm)return str;
+      typeEl.value=typeFromWord(tm[1]);
+      done.push('type '+typeEl.options[typeEl.selectedIndex].textContent);
+      return (str.slice(0,tm.index)+' '+str.slice(tm.index+tm[0].length)).replace(/\s+/g,' ').trim();
+    };
+    var cleanName=function(n){
+      return n.replace(/\b(?:items?|results?|please)\b/g,' ').replace(/\s+/g,' ').trim();
+    };
+    if((m=rest.match(/^(.*?)\b(?:generator|generated (?:by|with)|made (?:by|with)|created (?:by|with))\s+(.+)$/))){kind='gen';pre=m[1];name=m[2];}
+    else if((m=rest.match(/^(.*?)\b(?:source|site|from|on)\s+(.+)$/))){kind='src';pre=m[1];name=m[2];}
+    else{
+      name=rest.replace(/^(?:please |can you |could you )?(?:show me|show|display|list|filter by|filter|only|just|apply|set|use)(?:\s+|$)/,'')
+               .replace(/\b(?:all|only|just|the|of|items?|results?|please|me)\b/g,' ').replace(/\s+/g,' ').trim();
+      kind='any';
+      // a bare type word ("show videos") is a type, never a fuzzy source match
+      if(TYPE_RE.test(name)&&name.replace(TYPE_RE,' ').trim()==='')name=takeType(name);
+    }
+    name=cleanName(name);
+    if(pre){pre=takeType(pre);}
+    if(name){
+      if(/^(?:none|unknown|no generator|blank|unspecified|none unknown)$/.test(name)&&(kind==='gen'||kind==='any')){
+        var hasNone=false;
+        for(var i=0;i<genEl.options.length;i++)if(genEl.options[i].value==='__none__')hasNone=true;
+        if(hasNone){genEl.value='__none__';done.push('generator None / Unknown');name='';}
+      }
+    }
+    if(name){
+      var ms=(kind==='gen')?null:matchOption(filterEl,name);
+      var mg=(kind==='src')?null:matchOption(genEl,name);
+      if(!ms&&!mg&&TYPE_RE.test(name)){
+        name=takeType(name);
+        ms=(kind==='gen'||!name)?null:matchOption(filterEl,name);
+        mg=(kind==='src'||!name)?null:matchOption(genEl,name);
+      }
+      if(ms&&(!mg||ms.score>=mg.score)){filterEl.value=ms.value;done.push('source '+ms.label);}
+      if(mg&&(!ms||mg.score>=ms.score)){genEl.value=mg.value;done.push('generator '+mg.label);}
+      if(!ms&&!mg&&name)return {ok:false,message:'Didn\u2019t understand \u201c'+text+'\u201d \u2014 no source or generator called \u201c'+name+'\u201d.'};
+    }
+    if(!done.length)return {ok:false,message:'Didn\u2019t understand \u201c'+text+'\u201d. Try \u201cshow images\u201d, \u201csource XVideos\u201d, \u201cgenerator Perchance\u201d, \u201csearch lake\u201d or \u201cclear filters\u201d.'};
+    return {ok:true,message:'Applied '+done.join(', ')+'.'};
+  }
+  function applyCommand(text){
+    var r=parseCommand(text);
+    if(r.ok){
+      render();
+      setCmdStatus(r.message+' Showing '+view.length+' of '+items.length+' ('+describeActive()+').',false);
+    }else{
+      setCmdStatus(r.message,true);
+    }
+    return r.ok;
+  }
+  window.applyCommand=applyCommand;
+  cmdForm.addEventListener('submit',function(e){
+    e.preventDefault();
+    if(cmdEl.value.trim())applyCommand(cmdEl.value);
+  });
+
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(SR){
+    micBtn.hidden=false;
+    var rec=null,listening=false;
+    var stopMic=function(){
+      listening=false;
+      micBtn.setAttribute('aria-pressed','false');
+      micBtn.textContent='Mic';
+      micBtn.setAttribute('aria-label','Speak a command');
+    };
+    micBtn.addEventListener('click',function(){
+      if(listening&&rec){try{rec.stop();}catch(e){}return;}
+      try{
+        rec=new SR();
+        rec.lang=(navigator.language||'en-AU');
+        rec.interimResults=false;
+        rec.maxAlternatives=1;
+        rec.continuous=false;
+        rec.onresult=function(ev){
+          var txt=ev.results&&ev.results[0]&&ev.results[0][0]?ev.results[0][0].transcript:'';
+          cmdEl.value=txt;
+          if(txt)applyCommand(txt);
+        };
+        rec.onerror=function(ev){
+          var er=ev&&ev.error;
+          setCmdStatus(er==='not-allowed'||er==='service-not-allowed'?'Microphone is blocked. Allow it in the browser, or type the command.':(er==='no-speech'?'Didn\u2019t hear anything.':'Voice input error'+(er?' ('+er+')':'')+'. You can type the command instead.'),true);
+        };
+        rec.onend=stopMic;
+        listening=true;
+        micBtn.setAttribute('aria-pressed','true');
+        micBtn.textContent='Stop';
+        micBtn.setAttribute('aria-label','Stop listening');
+        setCmdStatus('Listening\u2026',false);
+        rec.start();
+      }catch(err){
+        stopMic();
+        setCmdStatus('Voice input isn\u2019t available here. Type the command instead.',true);
+      }
+    });
+  }
   refreshBtn.addEventListener('click',function(){
     broken=false;
     failures=0;
