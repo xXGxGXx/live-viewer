@@ -48,9 +48,12 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px;padding:12px}
 .card{display:block;background:var(--card);border-radius:10px;overflow:hidden;cursor:pointer;border:1px solid var(--line);position:relative;color:inherit;text-decoration:none;padding:0;font:inherit;text-align:left;width:100%}
 .card:active{transform:scale(.97)}
-.card .thumb{aspect-ratio:16/9;background:#1a1a1a;display:flex;align-items:center;justify-content:center;overflow:hidden;min-height:84px}
+.card .thumb{aspect-ratio:16/9;background:#1a1a1a;display:flex;align-items:center;justify-content:center;overflow:hidden;min-height:84px;position:relative}
 .card .thumb video,.card .thumb img{width:100%;height:100%;object-fit:cover}
 .card .thumb .ph{color:#555;font-size:12px;padding:20px;text-align:center}
+.play-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);opacity:0;transition:opacity .15s}
+.card:hover .play-overlay,.card:focus-visible .play-overlay{opacity:1}
+.play-icon{width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;color:#fff;font-size:18px}
 .card .meta{padding:10px 12px 12px}
 .card .title{font-size:14px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .card .sub{font-size:12px;color:var(--muted);margin-top:4px}
@@ -71,6 +74,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
 #empty{padding:60px 20px;text-align:center;color:var(--muted);display:none}
 #empty p{margin:0 0 16px}
 #empty.visible{display:block}
+.hide-limited .badge{display:none}
 </style>
 </head>
 <body>
@@ -89,6 +93,9 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
   <div class="row controls">
     <label class="sr-only" for="search">Search titles or sources</label>
     <input id="search" type="search" placeholder="Search titles or sources" autocomplete="off" enterkeyhint="search">
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);min-height:44px">
+      <input type="checkbox" id="hideLimited" checked> Hide region-limited
+    </label>
   </div>
   <form id="cmdForm" autocomplete="off">
     <label class="sr-only" for="cmd">Command</label>
@@ -107,7 +114,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
       <label class="sr-only" for="genFilter">Filter by generator</label>
       <select id="genFilter" aria-label="Filter by generator"><option value="">All generators</option></select>
       <label class="sr-only" for="sort">Sort</label>
-      <select id="sort" aria-label="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
+      <select id="sort" aria-label="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="usable">Usable first</option></select>
     </div>
   </details>
   <div id="banner" class="banner" hidden role="status" aria-live="polite"></div>
@@ -164,6 +171,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
   var sortEl=document.getElementById('sort');
   var typeEl=document.getElementById('typeFilter');
   var genEl=document.getElementById('genFilter');
+  var hideLimitedEl=document.getElementById('hideLimited');
   var cmdEl=document.getElementById('cmd');
   var cmdForm=document.getElementById('cmdForm');
   var cmdStatus=document.getElementById('cmdStatus');
@@ -183,8 +191,6 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
     }catch(e){}
     outcomes=[];
   },5000);
-
-  console.info('[live-viewer] poll rate: min 60s (max 60 auto-calls/hour per visible tab), error backoff cap 900s, circuit breaker after 5 failures, cache no-cache + If-None-Match, skip hidden tabs');
 
   function isBlocked(cat){return BLOCKED.indexOf(cat)>=0;}
   function safeUrl(u){
@@ -257,12 +263,16 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
       cat:filterEl.value||'',
       type:typeEl.value||'',
       gen:genEl.value||'',
-      sort:sortEl.value||'newest'
+      sort:sortEl.value||'newest',
+      hideLimited:hideLimitedEl.checked
     };
   }
   function getView(){
     var q=currentQuery();
     var list=items.slice();
+    if(q.hideLimited){
+      list=list.filter(function(it){return !isBlocked(it.category||it.source);});
+    }
     if(q.cat){
       list=list.filter(function(it){return srcOf(it)===q.cat;});
     }
@@ -279,6 +289,13 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
       });
     }
     if(q.sort==='oldest')list=list.slice().reverse();
+    else if(q.sort==='usable'){
+      list.sort(function(a,b){
+        var ab=isBlocked(a.category||a.source)?1:0;
+        var bb=isBlocked(b.category||b.source)?1:0;
+        return ab-bb;
+      });
+    }
     return list;
   }
   function fillSelect(sel,values,extra){
@@ -340,6 +357,12 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
       ph.textContent=itemType(it)||'link';
       wrap.appendChild(ph);
     }
+    if(isLink(it)||isVideo(it)){
+      var ov=document.createElement('div');
+      ov.className='play-overlay';
+      ov.innerHTML='<div class="play-icon">&#9654;</div>';
+      wrap.appendChild(ov);
+    }
     return wrap;
   }
 
@@ -377,7 +400,7 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
       }
       el.className='card';
       el.dataset.id=it.id||('i-'+i);
-      if(isBlocked(it.category)){
+      if(isBlocked(it.category||it.source)){
         var badge=document.createElement('div');
         badge.className='badge';
         badge.textContent='Region-limited';
@@ -425,428 +448,141 @@ select{padding:0 8px;flex:0 1 auto;max-width:100%}
       player.classList.add('imgmode');
     }else{
       pimg.hidden=true;
-      pimg.removeAttribute('src');
-      pimg.alt='';
       player.classList.remove('imgmode');
       vid.hidden=false;
-      var poster=safeUrl(it.posterUrl||it.thumbUrl||'');
-      if(poster)vid.poster=poster;else vid.removeAttribute('poster');
+      vid.poster=safeUrl(it.posterUrl||it.thumbUrl||'');
       vid.src=safeUrl(it.mediaUrl);
       vid.muted=true;
       vid.play().catch(function(){});
     }
-    player.hidden=false;
     player.classList.add('open');
-    document.getElementById('closeBtn').focus();
+    player.hidden=false;
     log('open',it.id);
   }
   function close(){
-    if(!player.classList.contains('open'))return;
     player.classList.remove('open');
     player.hidden=true;
     vid.pause();
-    try{vid.removeAttribute('src');vid.load();}catch(e){}
-    pimg.hidden=true;
-    pimg.removeAttribute('src');
-    pimg.alt='';
-    vid.hidden=false;
-    player.classList.remove('imgmode');
     log('close',curId);
     curId=null;
-    if(lastFocused && typeof lastFocused.focus==='function'){
-      try{lastFocused.focus();}catch(e){}
-    }
-    lastFocused=null;
+    if(lastFocused)lastFocused.focus();
   }
-  function openAtViewIndex(i){
-    if(i<0||i>=view.length)return;
-    var it=view[i];
-    if(isLink(it))return;
-    if(isVideo(it)||isImage(it))openPlayer(it);
-    else{
-      // Not a playable video or viewable image: do not open a black player
-      return;
-    }
-  }
-
   grid.addEventListener('click',function(e){
     var c=e.target.closest('.card');
     if(!c)return;
     var it=itemById(c.dataset.id);
-    if(!it)return;
-    if(c.tagName==='A'){log('open-link',it.id);return;}
-    e.preventDefault();
-    openPlayer(it);
+    if(it && (isVideo(it)||isImage(it))){
+      e.preventDefault();
+      openPlayer(it);
+    }
   });
-  grid.addEventListener('keydown',function(e){
-    if(e.key!=='Enter'&&e.key!==' ')return;
-    var c=e.target.closest('.card');
-    if(!c||c.tagName==='A')return;
-    e.preventDefault();
-    var it=itemById(c.dataset.id);
-    if(it)openPlayer(it);
-  });
-
   document.getElementById('closeBtn').addEventListener('click',close);
   vid.addEventListener('timeupdate',function(){
-    if(vid.duration){
-      var pct=vid.currentTime/vid.duration*100;
-      scrubFill.style.width=pct+'%';
-      scrub.setAttribute('aria-valuemax',String(Math.round(vid.duration)));
-      scrub.setAttribute('aria-valuenow',String(Math.round(vid.currentTime)));
-    }
+    if(vid.duration)scrubFill.style.width=(vid.currentTime/vid.duration*100)+'%';
   });
-  function seekFromEvent(e){
-    var r=scrub.getBoundingClientRect();
-    if(!vid.duration||!r.width)return;
-    vid.currentTime=Math.max(0,Math.min(vid.duration,(e.clientX-r.left)/r.width*vid.duration));
-  }
   scrub.addEventListener('pointerdown',function(e){
-    e.stopPropagation();
-    swipeIgnore=true;
-    seekFromEvent(e);
-    try{scrub.setPointerCapture(e.pointerId);}catch(err){}
+    var r=scrub.getBoundingClientRect();
+    vid.currentTime=Math.max(0,Math.min(vid.duration||0,(e.clientX-r.left)/r.width*(vid.duration||0)));
   });
-  scrub.addEventListener('pointermove',function(e){
-    if(e.buttons)seekFromEvent(e);
-  });
-
-  var tx=0,startX=0,axis=null,swipeIgnore=false;
-  player.addEventListener('pointerdown',function(e){
-    swipeIgnore=!!(e.target.closest && e.target.closest('#scrub, .scrub'));
-    startX=e.clientX;axis=null;tx=0;
-  });
-  player.addEventListener('pointermove',function(e){
-    if(swipeIgnore)return;
-    if(!axis)axis=Math.abs(e.clientX-startX)>20?'x':null;
-    if(axis==='x')tx=e.clientX-startX;
-  });
-  player.addEventListener('pointerup',function(){
-    if(!swipeIgnore && axis==='x' && Math.abs(tx)>60){
+  var tx=0,startX=0,axis=null;
+  player.addEventListener('pointerdown',function(e){startX=e.clientX;axis=null;});
+  player.addEventListener('pointermove',function(e){if(!axis)axis=Math.abs(e.clientX-startX)>20?'x':null;if(axis==='x')tx=e.clientX-startX;});
+  player.addEventListener('pointerup',function(e){
+    if(axis==='x'&&Math.abs(tx)>60){
       var idx=viewIndexOfId(curId);
-      var next=nextPlayable(idx, tx<0?1:-1);
-      if(next>=0)openAtViewIndex(next);
+      if(tx<0){var n=nextPlayable(idx,1);if(n>=0)openPlayer(view[n]);}
+      else if(tx>0){var p=nextPlayable(idx,-1);if(p>=0)openPlayer(view[p]);}
     }
-    tx=0;axis=null;swipeIgnore=false;
+    tx=0;axis=null;
   });
-
   document.addEventListener('keydown',function(e){
-    if(player.classList.contains('open')){
-      if(e.key==='Escape'){e.preventDefault();close();return;}
-      if(e.key==='Tab'){
-        var f=playerFocusables();
-        if(!f.length)return;
-        var first=f[0],last=f[f.length-1];
-        if(e.shiftKey && document.activeElement===first){e.preventDefault();last.focus();}
-        else if(!e.shiftKey && document.activeElement===last){e.preventDefault();first.focus();}
-        return;
-      }
-      if(e.key==='ArrowRight'){var i=viewIndexOfId(curId);var n=nextPlayable(i,1);if(n>=0)openAtViewIndex(n);return;}
-      if(e.key==='ArrowLeft'){var i2=viewIndexOfId(curId);var p=nextPlayable(i2,-1);if(p>=0)openAtViewIndex(p);return;}
-      if(e.key===' '){e.preventDefault();if(!pimg.hidden)return;vid.paused?vid.play():vid.pause();return;}
-      return;
-    }
-    if(e.key==='Escape' && searchEl.value && document.activeElement===searchEl){
-      searchEl.value='';render();
-    }
+    if(e.key==='Escape')close();
+    if(!curId)return;
+    var idx=viewIndexOfId(curId);
+    if(e.key==='ArrowRight'){var n=nextPlayable(idx,1);if(n>=0)openPlayer(view[n]);}
+    if(e.key==='ArrowLeft'){var p=nextPlayable(idx,-1);if(p>=0)openPlayer(view[p]);}
+    if(e.key===' '){e.preventDefault();vid.paused?vid.play():vid.pause();}
   });
 
-  function schedule(ms){
-    clearTimeout(pollTimer);
-    if(broken)return;
-    var jitter=ms*(0.9+Math.random()*0.2);
-    pollTimer=setTimeout(function(){poll('timer');},jitter);
+  function updateFiltersSummary(){
+    var q=currentQuery();
+    var parts=[];
+    if(q.q)parts.push('search');
+    if(q.cat)parts.push(q.cat);
+    if(q.type)parts.push(q.type);
+    if(q.gen)parts.push(q.gen==='__none__'?'no gen':q.gen);
+    if(q.hideLimited)parts.push('hide limited');
+    document.getElementById('filtersSummary').textContent=parts.length?'Filters ('+parts.join(', ')+')':'Filters';
   }
-  function poll(reason){
-    if(inFlight)return;
-    if(broken && reason!=='manual')return;
-    if(document.hidden && reason!=='manual'){
-      return;
-    }
+
+  function poll(){
+    if(document.hidden||inFlight)return;
     var now=Date.now();
-    var minGap=reason==='manual'?MANUAL_MIN_MS:MIN_INTERVAL_MS;
-    if(now-lastAttempt<minGap){
-      if(reason!=='manual')schedule(Math.max(minGap-(now-lastAttempt),0));
-      return;
-    }
+    if(now-lastAttempt<delay)return;
     lastAttempt=now;
     inFlight=true;
-    refreshBtn.disabled=true;
-    var headers={'Accept':'application/json'};
+    var headers={'cache':'no-cache'};
     if(etag)headers['If-None-Match']=etag;
-    fetch(DATA,{cache:'no-cache',headers:headers}).then(function(r){
-      if(r.status===304)return {notModified:true};
-      if(!r.ok)throw new Error('HTTP '+r.status);
-      var nextEtag=r.headers.get('ETag');
-      return r.json().then(function(d){
-        if(!Array.isArray(d))throw new Error('invalid payload');
-        return {data:d,etag:nextEtag};
-      });
-    }).then(function(result){
-      inFlight=false;
-      refreshBtn.disabled=false;
-      failures=0;
-      broken=false;
-      delay=MIN_INTERVAL_MS;
-      lastSuccessAt=Date.now();
-      if(navigator.onLine!==false)setBanner('','');
-      if(result.notModified){
-        updateStatus();
-      }else{
-        if(result.etag)etag=result.etag;
-        items=result.data;
-        syncFilterOptions();
-        render();
-      }
-      if(!document.hidden)schedule(delay);
-    }).catch(function(){
-      inFlight=false;
-      refreshBtn.disabled=false;
-      failures+=1;
-      delay=Math.min(MAX_BACKOFF_MS, MIN_INTERVAL_MS*Math.pow(2, Math.max(failures-1,0)));
-      var offline=navigator.onLine===false;
-      if(failures>=BREAKER_THRESHOLD){
-        broken=true;
-        clearTimeout(pollTimer);
-        setBanner('error','Auto-refresh paused after repeated errors. Use Refresh to try again.');
-      }else if(offline){
-        setBanner('error', items.length?"You're offline. Showing the last loaded list.":"You're offline and the list couldn't be loaded.");
-        if(!document.hidden)schedule(delay);
-      }else{
-        setBanner('error', items.length?'Could not refresh the list. Retrying\u2026':"Couldn't load the list. Retrying\u2026");
-        if(!document.hidden)schedule(delay);
-      }
-      if(!items.length){
-        emptyMsg.textContent=offline?"You're offline and the list couldn't be loaded.":"Couldn't load the list.";
-        empty.classList.add('visible');
-      }
-      updateStatus();
-    });
+    fetch(DATA+'?_='+now,{cache:'no-cache',headers:headers})
+      .then(function(r){
+        if(r.status===304){failures=0;broken=false;lastSuccessAt=Date.now();return null;}
+        if(!r.ok)throw new Error('http '+r.status);
+        etag=r.headers.get('etag');
+        return r.json();
+      })
+      .then(function(d){
+        if(Array.isArray(d)){
+          items=d;
+          failures=0;broken=false;lastSuccessAt=Date.now();
+          syncFilterOptions();
+          render();
+        }
+      })
+      .catch(function(){
+        failures++;
+        if(failures>=BREAKER_THRESHOLD)broken=true;
+        delay=Math.min(MAX_BACKOFF_MS,delay*2);
+        setBanner('error','Could not refresh. Retrying…');
+        updateDot();
+      })
+      .finally(function(){inFlight=false;});
   }
 
-  document.addEventListener('visibilitychange',function(){
-    if(document.hidden){
-      clearTimeout(pollTimer);
-    }else{
-      poll('visible');
-    }
-  });
-  window.addEventListener('online',function(){
-    if(broken)return;
-    setBanner('','');
-    poll('visible');
-  });
-  window.addEventListener('offline',function(){
-    setBanner('error', items.length?"You're offline. Showing the last loaded list.":"You're offline and the list couldn't be loaded.");
-    updateStatus();
-  });
+  function schedule(){
+    if(pollTimer)clearTimeout(pollTimer);
+    pollTimer=setTimeout(function(){poll();schedule();},delay);
+  }
 
-  function onSearch(){render();}
-  searchEl.addEventListener('input',onSearch);
-  searchEl.addEventListener('search',onSearch);
-  searchEl.addEventListener('change',onSearch);
-  filterEl.addEventListener('change',function(){render();});
-  typeEl.addEventListener('change',function(){render();});
-  genEl.addEventListener('change',function(){render();});
-  sortEl.addEventListener('change',function(){render();});
-
-  /* ---- Command box + voice (local parsing; speech recognition is the browser's own feature) ---- */
-  function norm(t){
-    return String(t||'').toLowerCase().replace(/[^a-z0-9+\- ]+/g,' ').replace(/\s+/g,' ').trim();
-  }
-  function compact(t){return norm(t).replace(/[^a-z0-9]/g,'');}
-  function lev(a,b){
-    var m=a.length,n=b.length,i,j,prev=[],prev2=[],cur;
-    for(j=0;j<=n;j++)prev[j]=j;
-    for(i=1;i<=m;i++){
-      cur=[i];
-      for(j=1;j<=n;j++){
-        cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a.charAt(i-1)===b.charAt(j-1)?0:1));
-        if(i>1&&j>1&&a.charAt(i-1)===b.charAt(j-2)&&a.charAt(i-2)===b.charAt(j-1))cur[j]=Math.min(cur[j],prev2[j-2]+1);
-      }
-      prev2=prev;prev=cur;
-    }
-    return prev[n];
-  }
-  // Best fuzzy match of a spoken/typed name against a select's options. Returns {value,label,score} or null.
-  function matchOption(sel,name){
-    var q=compact(name);
-    if(!q)return null;
-    var best=null;
-    for(var i=0;i<sel.options.length;i++){
-      var o=sel.options[i];
-      if(!o.value||o.value==='__none__')continue;
-      var c=compact(o.textContent);
-      var score=0;
-      if(c===q)score=100;
-      else if(q.length>=3&&(c.indexOf(q)===0||q.indexOf(c)===0))score=85;
-      else if(q.length>=3&&(c.indexOf(q)>=0||q.indexOf(c)>=0))score=70;
-      else{
-        var d=lev(q,c);
-        var tol=q.length>=8?2:(q.length>=4?1:0);
-        if(d<=tol)score=60-d;
-      }
-      if(score&&(!best||score>best.score))best={value:o.value,label:o.textContent,score:score};
-    }
-    return best;
-  }
-  function resetFilters(){
-    searchEl.value='';
-    filterEl.value='';
-    typeEl.value='';
-    genEl.value='';
-  }
-  function describeActive(){
-    var parts=[],q=currentQuery();
-    if(q.q)parts.push('search \u201c'+searchEl.value.trim()+'\u201d');
-    if(q.type)parts.push('type '+typeEl.options[typeEl.selectedIndex].textContent);
-    if(q.cat)parts.push('source '+filterEl.options[filterEl.selectedIndex].textContent);
-    if(q.gen)parts.push('generator '+genEl.options[genEl.selectedIndex].textContent);
-    return parts.length?parts.join(', '):'no filters';
-  }
-  function updateFiltersSummary(){
-    var q=currentQuery(),n=0;
-    if(q.cat)n++;
-    if(q.type)n++;
-    if(q.gen)n++;
-    document.getElementById('filtersSummary').textContent=n?'Filters ('+n+' active)':'Filters';
-  }
-  function setCmdStatus(msg,bad){
-    cmdStatus.textContent=msg;
-    cmdStatus.className=bad?'bad':'';
-  }
-  var TYPE_RE=/\b(images?|pictures?|pics?|photos?|videos?|clips?|gifs?|jiffs?|jifs?|links?)\b/;
-  function typeFromWord(w){
-    if(/^(image|picture|pic|photo)/.test(w))return 'image';
-    if(/^(video|clip)/.test(w))return 'video';
-    if(/^(gif|jif)/.test(w))return 'gif';
-    return 'link';
-  }
-  // Returns {ok:boolean,message:string}. Always re-renders when something was applied.
-  function parseCommand(text){
-    var t=norm(text),done=[],m;
-    if(!t)return {ok:false,message:'Type or say a command, e.g. \u201cshow images\u201d.'};
-    if(/^(?:show |display )?(?:all|everything)(?: items)?$|^(?:clear|reset|remove)(?: all| the)?(?: filters?| search)?$|^no filters?$/.test(t)){
-      resetFilters();
-      return {ok:true,message:'Cleared all filters.'};
-    }
-    m=t.match(/^(?:search(?: for)?|find|look for|query)\s+(.+)$/);
-    if(m){
-      searchEl.value=m[1];
-      return {ok:true,message:'Search set to \u201c'+m[1]+'\u201d.'};
-    }
-    if(/^(?:sort )?newest(?: first)?$/.test(t)){sortEl.value='newest';return {ok:true,message:'Sorted newest first.'};}
-    if(/^(?:sort )?oldest(?: first)?$/.test(t)){sortEl.value='oldest';return {ok:true,message:'Sorted oldest first.'};}
-    var rest=t,name='',kind='',pre='';
-    var takeType=function(str){
-      var tm=str.match(TYPE_RE);
-      if(!tm)return str;
-      typeEl.value=typeFromWord(tm[1]);
-      done.push('type '+typeEl.options[typeEl.selectedIndex].textContent);
-      return (str.slice(0,tm.index)+' '+str.slice(tm.index+tm[0].length)).replace(/\s+/g,' ').trim();
-    };
-    var cleanName=function(n){
-      return n.replace(/\b(?:items?|results?|please)\b/g,' ').replace(/\s+/g,' ').trim();
-    };
-    if((m=rest.match(/^(.*?)\b(?:generator|generated (?:by|with)|made (?:by|with)|created (?:by|with))\s+(.+)$/))){kind='gen';pre=m[1];name=m[2];}
-    else if((m=rest.match(/^(.*?)\b(?:source|site|from|on)\s+(.+)$/))){kind='src';pre=m[1];name=m[2];}
-    else{
-      name=rest.replace(/^(?:please |can you |could you )?(?:show me|show|display|list|filter by|filter|only|just|apply|set|use)(?:\s+|$)/,'')
-               .replace(/\b(?:all|only|just|the|of|items?|results?|please|me)\b/g,' ').replace(/\s+/g,' ').trim();
-      kind='any';
-      // a bare type word ("show videos") is a type, never a fuzzy source match
-      if(TYPE_RE.test(name)&&name.replace(TYPE_RE,' ').trim()==='')name=takeType(name);
-    }
-    name=cleanName(name);
-    if(pre){pre=takeType(pre);}
-    if(name){
-      if(/^(?:none|unknown|no generator|blank|unspecified|none unknown)$/.test(name)&&(kind==='gen'||kind==='any')){
-        var hasNone=false;
-        for(var i=0;i<genEl.options.length;i++)if(genEl.options[i].value==='__none__')hasNone=true;
-        if(hasNone){genEl.value='__none__';done.push('generator None / Unknown');name='';}
-      }
-    }
-    if(name){
-      var ms=(kind==='gen')?null:matchOption(filterEl,name);
-      var mg=(kind==='src')?null:matchOption(genEl,name);
-      if(!ms&&!mg&&TYPE_RE.test(name)){
-        name=takeType(name);
-        ms=(kind==='gen'||!name)?null:matchOption(filterEl,name);
-        mg=(kind==='src'||!name)?null:matchOption(genEl,name);
-      }
-      if(ms&&(!mg||ms.score>=mg.score)){filterEl.value=ms.value;done.push('source '+ms.label);}
-      if(mg&&(!ms||mg.score>=ms.score)){genEl.value=mg.value;done.push('generator '+mg.label);}
-      if(!ms&&!mg&&name)return {ok:false,message:'Didn\u2019t understand \u201c'+text+'\u201d \u2014 no source or generator called \u201c'+name+'\u201d.'};
-    }
-    if(!done.length)return {ok:false,message:'Didn\u2019t understand \u201c'+text+'\u201d. Try \u201cshow images\u201d, \u201csource XVideos\u201d, \u201cgenerator Perchance\u201d, \u201csearch lake\u201d or \u201cclear filters\u201d.'};
-    return {ok:true,message:'Applied '+done.join(', ')+'.'};
-  }
-  function applyCommand(text){
-    var r=parseCommand(text);
-    if(r.ok){
-      render();
-      setCmdStatus(r.message+' Showing '+view.length+' of '+items.length+' ('+describeActive()+').',false);
-    }else{
-      setCmdStatus(r.message,true);
-    }
-    return r.ok;
-  }
-  window.applyCommand=applyCommand;
+  searchEl.addEventListener('input',render);
+  filterEl.addEventListener('change',render);
+  typeEl.addEventListener('change',render);
+  genEl.addEventListener('change',render);
+  sortEl.addEventListener('change',render);
+  hideLimitedEl.addEventListener('change',render);
+  refreshBtn.addEventListener('click',function(){
+    delay=MIN_INTERVAL_MS;
+    lastAttempt=0;
+    poll();
+  });
   cmdForm.addEventListener('submit',function(e){
     e.preventDefault();
-    if(cmdEl.value.trim())applyCommand(cmdEl.value);
+    var raw=(cmdEl.value||'').trim().toLowerCase();
+    cmdStatus.textContent='';
+    cmdStatus.className='';
+    if(!raw)return;
+    if(raw==='show images'||raw==='images'){typeEl.value='image';render();}
+    else if(raw==='show videos'||raw==='videos'){typeEl.value='video';render();}
+    else if(raw==='show links'||raw==='links'){typeEl.value='link';render();}
+    else if(raw==='hide limited'||raw==='hide region'){hideLimitedEl.checked=true;render();}
+    else if(raw==='show limited'||raw==='show region'){hideLimitedEl.checked=false;render();}
+    else if(raw==='refresh'){refreshBtn.click();}
+    else{cmdStatus.textContent='Unknown command';cmdStatus.className='bad';}
+    cmdEl.value='';
   });
 
-  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(SR){
-    micBtn.hidden=false;
-    var rec=null,listening=false;
-    var stopMic=function(){
-      listening=false;
-      micBtn.setAttribute('aria-pressed','false');
-      micBtn.textContent='Mic';
-      micBtn.setAttribute('aria-label','Speak a command');
-    };
-    micBtn.addEventListener('click',function(){
-      if(listening&&rec){try{rec.stop();}catch(e){}return;}
-      try{
-        rec=new SR();
-        rec.lang=(navigator.language||'en-AU');
-        rec.interimResults=false;
-        rec.maxAlternatives=1;
-        rec.continuous=false;
-        rec.onresult=function(ev){
-          var txt=ev.results&&ev.results[0]&&ev.results[0][0]?ev.results[0][0].transcript:'';
-          cmdEl.value=txt;
-          if(txt)applyCommand(txt);
-        };
-        rec.onerror=function(ev){
-          var er=ev&&ev.error;
-          setCmdStatus(er==='not-allowed'||er==='service-not-allowed'?'Microphone is blocked. Allow it in the browser, or type the command.':(er==='no-speech'?'Didn\u2019t hear anything.':'Voice input error'+(er?' ('+er+')':'')+'. You can type the command instead.'),true);
-        };
-        rec.onend=stopMic;
-        listening=true;
-        micBtn.setAttribute('aria-pressed','true');
-        micBtn.textContent='Stop';
-        micBtn.setAttribute('aria-label','Stop listening');
-        setCmdStatus('Listening\u2026',false);
-        rec.start();
-      }catch(err){
-        stopMic();
-        setCmdStatus('Voice input isn\u2019t available here. Type the command instead.',true);
-      }
-    });
-  }
-  refreshBtn.addEventListener('click',function(){
-    broken=false;
-    failures=0;
-    delay=MIN_INTERVAL_MS;
-    poll('manual');
-  });
-
-  empty.classList.add('visible');
-  emptyMsg.textContent='Loading the list\u2026';
-  poll('init');
+  poll();
+  schedule();
+  document.addEventListener('visibilitychange',function(){if(!document.hidden){delay=MIN_INTERVAL_MS;poll();}});
 })();
 </script>
 </body>
