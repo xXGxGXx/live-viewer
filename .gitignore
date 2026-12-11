@@ -10,3 +10,8 @@ node_modules
 .DS_Store
 npm-debug.log*
 .env*
+
+# Private catalog never lives in this public repo
+data.json
+*catalog-private*.json
+private/
