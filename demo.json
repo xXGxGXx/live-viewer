@@ -1,0 +1,94 @@
+{
+ "schema": "live-viewer/catalog@1",
+ "note": "Neutral public demo catalog (non-adult sample media). Your private catalog is imported at runtime and never stored in this repo.",
+ "items": [
+  {
+   "id": "demo-flower",
+   "title": "Flower (CC0 sample)",
+   "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+   "source": "MDN",
+   "tags": [
+    "demo",
+    "nature",
+    "mp4"
+   ]
+  },
+  {
+   "id": "demo-bbb-webm",
+   "title": "Big Buck Bunny (Blender, CC BY)",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm",
+   "source": "Wikimedia",
+   "tags": [
+    "demo",
+    "blender",
+    "webm"
+   ]
+  },
+  {
+   "id": "demo-sintel",
+   "title": "Sintel trailer (Blender, CC BY)",
+   "url": "https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4",
+   "source": "Blender",
+   "tags": [
+    "demo",
+    "blender",
+    "mp4"
+   ]
+  },
+  {
+   "id": "demo-hls",
+   "title": "Big Buck Bunny (HLS stream)",
+   "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+   "source": "Mux test",
+   "tags": [
+    "demo",
+    "hls",
+    "m3u8"
+   ]
+  },
+  {
+   "id": "demo-yt",
+   "title": "Big Buck Bunny (YouTube embed)",
+   "url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+   "source": "YouTube",
+   "tags": [
+    "demo",
+    "embed"
+   ]
+  },
+  {
+   "id": "demo-lake",
+   "title": "Perchance – mountain lake",
+   "url": "media/perchance-test-2026-12-09.svg",
+   "source": "Perchance",
+   "tags": [
+    "demo",
+    "image",
+    "ai"
+   ],
+   "thumb": "media/perchance-test-2026-12-09.svg"
+  },
+  {
+   "id": "demo-meadow",
+   "title": "Perchance – alpine meadow",
+   "url": "media/perchance-meadow-2026-12-09.svg",
+   "source": "Perchance",
+   "tags": [
+    "demo",
+    "image",
+    "ai"
+   ],
+   "thumb": "media/perchance-meadow-2026-12-09.svg"
+  },
+  {
+   "id": "demo-link",
+   "title": "Plain page link (link-only example)",
+   "url": "https://www.blender.org/about/projects/",
+   "source": "Blender",
+   "tags": [
+    "demo",
+    "link"
+   ]
+  }
+ ]
+}
