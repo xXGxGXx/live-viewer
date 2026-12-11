@@ -1,5 +1,15 @@
 # Live viewer
 
+## GitHub Pages viewer (player-first, static) — https://xxgxgxx.github.io/live-viewer
+
+Static files at the repo root (`index.html`, `app.js`, `app.css`, `resolver.js`, `filter.js`, `sw.js`, `demo.json`).
+No build step. Player on top, horizontal rails below, source chips, search + en-AU voice, Media Session,
+resume positions, double-tap ±10s, first-frame thumbnails with blur-up.
+The public repo holds only the app and a neutral demo catalog; the private catalog loads at runtime
+(see `ADDING.md` and `docs/live-viewer-decisions-2026-12-11.md`).
+
+## Vercel app (Next.js, separate deployment)
+
 Private, mobile-first PWA that shows items as they are sourced. Built fresh for K. This repository does not contain secrets.
 
 ## Open on the phone

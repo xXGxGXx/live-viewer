@@ -1,30 +1,37 @@
-# Adding entries to data.json
+# Adding items (private catalog)
 
-Only **direct media files** are accepted for new entries:
+The viewer at https://xxgxgxx.github.io/live-viewer is a **shell only**. The catalog is private and is
+never committed here: `data.json` and `*catalog-private*.json` are gitignored, and
+`node scripts/check-public-tree.mjs` fails if a catalog or a tube video URL is tracked.
 
-- a URL whose path ends in `.mp4`, `.webm`, `.mov`, `.m4v`, `.gif`, `.jpg`, `.jpeg`, `.png`, `.webp` or `.svg`, or
-- an image/video `data:` URI.
-
-Embeds and page links (a site's watch page, an `embedframe`/`iframe` URL, `mediaType: "link"`) are rejected with:
-
-> Only direct media files are accepted (MP4, WebM, GIF, image, or data URI). Embeds and page links are rejected.
-
-Entries already in `data.json` are grandfathered and stay as they are. The rule applies only to new additions.
-
-## Add an entry (the only supported way)
+## Build / update the private catalog on the box
 
 ```
-node scripts/add-entry.mjs --file data.json --json '{"id":"my-clip","title":"My clip","category":"Mine","code":"c1","mediaType":"video/mp4","mediaUrl":"https://example.com/clip.mp4","posterUrl":"","thumbUrl":""}'
+node scripts/catalog-ingest.mjs --add-json '{"title":"…","url":"https://…","tags":["…"]}'
+node scripts/catalog-ingest.mjs --links links.txt        # one URL per line, any site
+node scripts/catalog-ingest.mjs --from old-data.json      # legacy rows are converted
 ```
 
-A rejected entry is never written: `data.json` is left byte-for-byte unchanged and the command exits with status 1.
-Optional fields the viewer understands: `source`, `generator`, `posterUrl`, `thumbUrl`.
+Output defaults to `/workspace/private-catalog/live-viewer-catalog-private.json`
+(override with `--out` or `LV_PRIVATE_CATALOG`). The script refuses to write inside this repo.
+Upload the file to private Drive (00-Inbox) and import it in the viewer.
 
-## Check a data.json before committing
+Any site and any link type is accepted (direct files, HLS, Drive, embeds, page links).
+The one filter (`filter.js`) skips items flagged non-consensual, hidden-cam/voyeur, or possibly underage.
+
+## Load it in the viewer
+
+☰ Library → **Import JSON file** (Android's picker opens Drive files), **Load** a private URL, or
+**Paste links**. Or open `https://xxgxgxx.github.io/live-viewer/#catalog=<private-json-url>`.
+The catalog is stored only in the browser's IndexedDB on that device.
+
+## Record schema
+
+`{ id, title, url, source, tags[], thumb?, duration?, driveId? }` — wrapped as `{ "items": [...] }` or a bare array.
+
+## Before committing
 
 ```
-node scripts/validate-entries.mjs data.json --baseline-git HEAD     # checks only entries not in HEAD
-node --test scripts/validate-entries.test.mjs
+node --test scripts/catalog-ingest.test.mjs
+node scripts/check-public-tree.mjs
 ```
-
-There is no CI check (the old workflows were removed because they failed on every push), so run the validator before you commit.
