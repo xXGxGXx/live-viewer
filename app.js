@@ -84,6 +84,14 @@ let lib = [], demo = [], view = [], cur = -1, srcFilter = LS.get('src', 'All'), 
 async function loadDemo() {
   try { const r = await fetch('demo.json', { cache: 'no-cache' }); demo = parseCatalog(await r.text()).map(normalize).filter(Boolean).map((x) => (x.demo = true, x)); }
   catch (e) { demo = []; }
+  // Also load the private catalog.json and ingest into the library so thumbUrls appear in the rail
+  try {
+    const cr = await fetch('/catalog.json', { cache: 'no-cache' });
+    if (cr.ok) {
+      const raw = parseCatalog(await cr.text());
+      await ingest(raw, 'catalog.json');
+    }
+  } catch (e) { /* catalog optional */ }
 }
 async function reload() {
   lib = (await idbAll('items')) || [];
@@ -317,47 +325,59 @@ export function command(text) {
   if (!t) return 'none';
   if (/^(next|skip|next one|play next)$/.test(t)) { next(); return 'next'; }
   if (/^(previous|prev|back|go back|last one|play previous)$/.test(t)) { prev(); return 'previous'; }
-  if (/^(pause|stop|hold)$/.test(t)) { V.pause(); return 'pause'; }
-  if (/^(play|resume|continue|go)$/.test(t)) { V.play().catch(() => {}); return 'play'; }
-  if (/^(mute|unmute)$/.test(t)) { V.muted = !V.muted; return V.muted ? 'muted' : 'unmuted'; }
-  if ((m = t.match(/^(?:search|find|look for|show)\s+(.+)$/))) { $('#q').value = m[1]; render(); return 'search'; }
-  if (/^(clear|reset)\s+(search|filter)$/.test(t)) { $('#q').value = ''; srcFilter = 'All'; render(); return 'clear'; }
-  if (/^(library|import|open library)$/.test(t)) { $('#lib').showModal(); return 'library'; }
+  if (/^(pause|stop)$/.test(t)) { V.pause(); return 'pause'; }
+  if (/^(play|resume|start)$/.test(t)) { V.play().catch(() => {}); return 'play'; }
+  if (/^(mute|unmute)$/.test(t)) { V.muted = !V.muted; return V.muted ? 'mute' : 'unmute'; }
   if (/^(fullscreen|full screen|fs)$/.test(t)) { toggleFs(); return 'fullscreen'; }
+  if ((m = t.match(/^seek (?:to )?(\d+)/))) { V.currentTime = Number(m[1]); return 'seek'; }
+  if ((m = t.match(/^(?:go )?(forward|back|backward)(?: (\d+))?/))) { seek((m[1].startsWith('f') ? 1 : -1) * (Number(m[2]) || 10)); return 'seek'; }
+  if ((m = t.match(/^(?:search|find|play) (.+)/))) { $('#q').value = m[1]; render(); if (view.length) play(0); return 'search'; }
+  if ((m = t.match(/^filter (?:by |to )?(.+)/))) { srcFilter = m[1]; LS.set('src', srcFilter); render(); return 'filter'; }
   return 'unknown';
 }
 
 /* ---------------- UI wiring ---------------- */
-$('#prev').onclick = prev; $('#next').onclick = next;
-$('#alt').onclick = () => {
-  const r = view[cur]; if (!r) return; const box = $('#altmenu'); box.hidden = !box.hidden;
-  if (box.hidden) return; box.textContent = '';
-  mirrorLinks(r.title).forEach(([n, u]) => { const a = el('a', null, n); a.href = u; a.target = '_blank'; a.rel = 'noopener'; box.appendChild(a); });
-};
-$('#libBtn').onclick = () => $('#lib').showModal();
-$('#file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await ingest(parseCatalog(await f.text()), f.name); e.target.value = ''; };
-$('#pasteAdd').onclick = async () => { const t = $('#paste').value; if (!t.trim()) return; await ingest(parseCatalog(t), 'pasted links'); $('#paste').value = ''; };
-$('#catLoad').onclick = async () => {
-  const u = $('#catUrl').value.trim(); if (!u) return;
-  try { const r = await fetch(u); if (!r.ok) throw new Error(r.status); await ingest(parseCatalog(await r.text()), 'URL'); }
-  catch (e) { toast('Load failed: ' + e.message); }
-};
-$('#export').onclick = async () => {
-  const items = await idbAll('items'); const blob = new Blob([JSON.stringify({ schema: 'live-viewer/catalog@1', items }, null, 2)], { type: 'application/json' });
-  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = 'live-viewer-catalog.json'; a.click(); URL.revokeObjectURL(a.href);
-};
-$('#clear').onclick = async () => { if (!confirm('Clear the whole library on this device?')) return; await idbClear(); LS.set('skipped', 0); skipped = 0; await reload(); toast('Library cleared'); };
-$('#demoToggle').onclick = () => { showDemo = !showDemo; LS.set('demo', showDemo); render(); toast(showDemo ? 'Demo items shown' : 'Demo items hidden'); };
-$('#q').oninput = () => render();
-$('#mic').onclick = () => {
-  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition; if (!Rec) return toast('Voice not supported in this browser');
-  const rec = new Rec(); rec.lang = 'en-AU'; rec.interimResults = false; rec.maxAlternatives = 1;
-  rec.onresult = (e) => { const t = e.results[0][0].transcript; command(t); toast('“' + t + '”'); };
-  rec.onerror = (e) => toast('Voice: ' + e.error); rec.onend = () => $('#mic').classList.remove('on');
-  $('#mic').classList.add('on'); rec.start();
-};
-$('#speak').onclick = () => { speakOn = !speakOn; LS.set('speak', speakOn); paintSpeak(); };
+$('#next').onclick = next; $('#prev').onclick = prev;
+$('#fs').onclick = toggleFs;
+$('#speak').onclick = () => { speakOn = !speakOn; LS.set('speak', speakOn); paintSpeak(); if (speakOn) say('Spoken feedback on'); };
+$('#q').oninput = () => { clearTimeout($('#q')._t); $('#q')._t = setTimeout(render, 120); };
+$('#clearq').onclick = () => { $('#q').value = ''; render(); };
 
+// library drawer
+$('#libbtn').onclick = () => { $('#drawer').hidden = !$('#drawer').hidden; if (!$('#drawer').hidden) $('#q').focus(); };
+$('#drawerClose').onclick = () => $('#drawer').hidden = true;
+$('#importFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const text = await f.text();
+  await ingest(parseCatalog(text), f.name);
+  e.target.value = '';
+};
+$('#pasteGo').onclick = async () => {
+  const text = $('#paste').value.trim(); if (!text) return;
+  await ingest(parseCatalog(text), 'pasted');
+  $('#paste').value = '';
+};
+$('#catLoad').onclick = async () => {
+  const url = $('#catUrl').value.trim(); if (!url) return;
+  try {
+    const r = await fetch(url, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    await ingest(parseCatalog(await r.text()), url);
+  } catch (e) { toast('Could not load catalog: ' + e.message); }
+};
+$('#clearLib').onclick = async () => { if (!confirm('Clear the whole library?')) return; await idbClear(); skipped = 0; LS.set('skipped', 0); await reload(); toast('Library cleared'); };
+$('#demoToggle').onclick = () => { showDemo = showDemo === true ? false : true; LS.set('demo', showDemo); render(); };
+
+// alt menu
+$('#alt').onclick = () => $('#altmenu').hidden = !$('#altmenu').hidden;
+$('#altmenu').onclick = (e) => {
+  const a = e.target.closest('a'); if (!a) return;
+  const r = view[cur]; if (!r) return;
+  const links = mirrorLinks(r);
+  a.href = links[a.dataset.k] || r.url;
+};
+
+// toast
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2800); }
 
 // hash catalog URL
