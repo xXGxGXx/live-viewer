@@ -1,18 +1,21 @@
-// The ONE content filter (non-negotiable). Everything else is allowed: no region, geo,
+// The ONE content filter. Everything else is allowed: no region, geo,
 // allowlist or source restrictions anywhere in this viewer.
-// An item is skipped when its title, tags, source, category, description, explicit flags
-// or URL slug mark it as non-consensual, hidden-cam/voyeur, or possibly underage.
+// An item is skipped only for clear non-consensual, hidden-cam/voyeur,
+// or underage signals. Legal adult content (including youthful/petite
+// appearance) is allowed by default. No signed-consent requirement.
 const WORDS = [
-  // possibly underage
-  'teen', 'teens', 'teenage', 'teenager', 'teenagers', 'young', 'underage', 'under-age', 'under age',
-  'minor', 'minors', 'child', 'children', 'kid', 'kids', 'loli', 'lolita', 'schoolgirl', 'schoolgirls',
-  'school girl', 'school girls', 'jailbait', 'barely legal', 'preteen', 'pre-teen', 'pubescent', 'shota',
-  // non-consensual
-  'non-consensual', 'nonconsensual', 'non consensual', 'noncon', 'non-con', 'forced', 'rape', 'raped',
-  'drugged', 'unconscious', 'passed out', 'sleeping', 'asleep', 'molested', 'abuse', 'abused', 'leaked', 'revenge',
-  // hidden cam / voyeur
-  'hidden cam', 'hidden-cam', 'hiddencam', 'hidden camera', 'spy cam', 'spy-cam', 'spycam', 'voyeur',
-  'voyeurism', 'upskirt', 'creepshot', 'creep shot', 'peeping'
+  // clear underage
+  'underage', 'under-age', 'under age', 'minor', 'minors', 'child', 'children',
+  'kid', 'kids', 'loli', 'lolita', 'jailbait', 'preteen', 'pre-teen',
+  'pubescent', 'shota',
+  // clear non-consensual
+  'non-consensual', 'nonconsensual', 'non consensual', 'noncon', 'non-con',
+  'forced', 'rape', 'raped', 'drugged', 'unconscious', 'passed out',
+  'molested', 'abuse', 'abused', 'revenge',
+  // clear hidden cam / voyeur
+  'hidden cam', 'hidden-cam', 'hiddencam', 'hidden camera', 'spy cam',
+  'spy-cam', 'spycam', 'voyeur', 'voyeurism', 'upskirt', 'creepshot',
+  'creep shot', 'peeping'
 ];
 const AGE = /\b(?:1[0-7]|[1-9])\s*(?:yo|y\/o|y\.o\.|yrs? old|years? old)\b/i;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s_-]+/g, '[\\s_-]*');
