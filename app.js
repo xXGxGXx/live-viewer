@@ -4,7 +4,7 @@ import { blockReason } from './filter.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-const V = document.querySelector('#v'), F = document.querySelector('#f'), IMG = document.querySelector('#img'), LINK = document.querySelector('#linkcard);
+const V = $('#v'), F = $('#f'), IMG = $('#img'), LINK = $('#linkcard');
 const LS = { get: (k, d) => { try { const v = localStorage.getItem('lv:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set: (k, v) => { try { localStorage.setItem('lv:' + k, JSON.stringify(v)); } catch (e) {} } };
 
@@ -84,14 +84,8 @@ let lib = [], demo = [], view = [], cur = -1, srcFilter = LS.get('src', 'All'), 
 async function loadDemo() {
   try { const r = await fetch('demo.json', { cache: 'no-cache' }); demo = parseCatalog(await r.text()).map(normalize).filter(Boolean).map((x) => (x.demo = true, x)); }
   catch (e) { demo = []; }
-  // Also load the private catalog.json and ingest into the library so thumbUrls appear in the rail
-  try {
-    const cr = await fetch('catalog.json', { cache: 'no-cache' });
-    if (cr.ok) {
-      const raw = parseCatalog(await cr.text());
-      await ingest(raw, 'catalog.json);
-    }
-  } catch (e) { /* catalog optional */ }
+  // No same-origin catalog fetch: the private catalog is loaded only via the import paths
+  // (JSON file picker, pasted private URL, pasted links, or #catalog=). Only the neutral demo ships here.
 }
 async function reload() {
   lib = (await idbAll('items')) || [];
@@ -105,7 +99,7 @@ function matches(r, q) {
   return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
 function computeView() {
-  const q = document.querySelector('#q').value.trim();
+  const q = $('#q').value.trim();
   const base = all();
   view = base.filter((r) => (srcFilter === 'All' || r.source === srcFilter) && matches(r, q));
 }
@@ -114,13 +108,13 @@ function computeView() {
 const STATE_CLASS = { 'playable inline': 'inline', embed: 'embed', 'link only': 'link' };
 function stateBadge(res) { const b = el('span', 'state ' + (STATE_CLASS[res.label] || ''), res.label); return b; }
 function renderChips() {
-  const counts = {}; const base = all().filter((r) => matches(r, document.querySelector('#q').value.trim()));
+  const counts = {}; const base = all().filter((r) => matches(r, $('#q').value.trim()));
   base.forEach((r) => counts[r.source] = (counts[r.source] || 0) + 1);
-  const box = document.querySelector('#chips'); box.textContent = '';
+  const box = $('#chips'); box.textContent = '';
   const names = ['All', ...Object.keys(counts).sort((a, b) => counts[b] - counts[a])];
   if (!names.includes(srcFilter)) srcFilter = 'All';
   for (const n of names) {
-    const c = el('button', 'chip' + (n === srcFilter ? ' on' : ''), n); c.appendChild(el('small', null, String(n === 'All' ? base.length : counts[n] || 0)));
+    const c = el('button', 'chip' + (n === srcFilter ? ' on' : ''), n); c.appendChild(el('small', null, String(n === 'All' ? base.length : counts[n])));
     c.onclick = () => { srcFilter = n; LS.set('src', n); render(); }; box.appendChild(c);
   }
 }
@@ -133,24 +127,24 @@ function card(r, i, list) {
   const pr = progressOf(r.id); if (pr > 0.01) { const bar = el('div', 'prog'); bar.style.width = (pr * 100).toFixed(1) + '%'; th.appendChild(bar); }
   c.appendChild(th);
   const m = el('div', 'meta'); m.appendChild(el('div', 'ttl', r.title)); m.appendChild(el('div', 'src', r.source + (r.tags && r.tags.length ? ' · ' + r.tags.slice(0, 3).join(', ') : ''))); c.appendChild(m);
-  c.onclick = () => { if (list !== view) { const j = view.findIndex((x) => x.id === r.id); if (j < 0) { srcFilter = 'All'; document.querySelector('#q').value = ''; render(); } } play(view.findIndex((x) => x.id === r.id)); };
+  c.onclick = () => { if (list !== view) { const j = view.findIndex((x) => x.id === r.id); if (j < 0) { srcFilter = 'All'; $('#q').value = ''; render(); } } play(view.findIndex((x) => x.id === r.id)); };
   c.onkeydown = (e) => { if (e.key === 'Enter') c.onclick(); };
   thumbObserver.observe(c);
   return c;
 }
 function render() {
   thumbObserver.disconnect(); computeView(); renderChips();
-  const rail = document.querySelector('#rail'); rail.textContent = '';
+  const rail = $('#rail'); rail.textContent = '';
   const curId = view[cur] ? view[cur].id : (window.__curId || null);
   view.forEach((r, i) => { const c = card(r, i, view); if (r.id === curId) c.classList.add('cur'); rail.appendChild(c); });
   if (curId) cur = view.findIndex((x) => x.id === curId);
-  document.querySelector('#upnextH').textContent = `Up next · ${view.length}`;
+  $('#upnextH').textContent = `Up next · ${view.length}`;
   const cont = all().filter((r) => { const p = progressOf(r.id); return p > 0.02 && p < 0.97; }).slice(0, 20);
-  document.querySelector('#contwrap').hidden = !cont.length; const cb = document.querySelector('#cont'); cb.textContent = ''; cont.forEach((r, i) => cb.appendChild(card(r, i, cont)));
-  const ban = document.querySelector('#banner);
+  $('#contwrap').hidden = !cont.length; const cb = $('#cont'); cb.textContent = ''; cont.forEach((r, i) => cb.appendChild(card(r, i, cont)));
+  const ban = $('#banner');
   if (!lib.length) { ban.hidden = false; ban.textContent = 'Demo catalog. Open ☰ Library → Import JSON file and pick live-viewer-catalog-private.json from Drive (or paste links).'; }
   else ban.hidden = true;
-  if (view.length === 0) document.querySelector('#empty').textContent = 'No matches.';
+  if (view.length === 0) $('#empty').textContent = 'No matches.';
 }
 
 /* ---------------- thumbnails (first frame → canvas → IndexedDB, blur-up) ---------------- */
@@ -160,7 +154,7 @@ const thumbObserver = new IntersectionObserver((ents) => {
 }, { rootMargin: '200px' });
 function setThumb(cardEl, tiny, full) {
   const th = cardEl.querySelector('.thumb'); if (!th) return;
-  if (tiny) { const t = el('img', 'tiny'); t.src = tiny; t.alt = ''; th.appendChild(t); }
+  if (tiny) { const t = el('img', 'tiny'); t.src = tiny; t.alt = ''; th.prepend(t); }
   if (full) { const f = el('img', 'full'); f.alt = ''; f.decoding = 'async'; f.loading = 'lazy'; f.referrerPolicy = 'no-referrer';
     f.onload = () => f.classList.add('in'); f.onerror = () => f.remove(); f.src = full; th.insertBefore(f, th.querySelector('.glyph')); }
   const g = th.querySelector('.glyph'); if (g && (tiny || full)) g.style.opacity = '0';
@@ -188,7 +182,7 @@ function grab(src) {
         const full = cv.toDataURL('image/jpeg', 0.72);
         const t = document.createElement('canvas'); t.width = 24; t.height = Math.round(24 * h / w); t.getContext('2d').drawImage(cv, 0, 0, t.width, t.height);
         fin({ full, tiny: t.toDataURL('image/jpeg', 0.5), duration: v.duration });
-      } catch (e) { fin(null); }
+      } catch (e) { fin(null); }      // tainted canvas (no CORS) → keep placeholder
     };
     v.onerror = () => fin(null);
     v.src = src;
@@ -200,7 +194,7 @@ async function pumpThumbs() {
     const [r, c] = thumbQueue.shift();
     const got = await grab(resolve(r).src);
     if (got) { await thumbPut(r.id, got).catch(() => {}); setThumb(c, got.tiny, got.full); }
-    else await thumbPut(r.id, { tiny: '', full: '', failed: 1 }).catch(() => {});
+    else await thumbPut(r.id, { tiny: '', full: '' , failed: 1 }).catch(() => {});
   }
   thumbBusy = false;
 }
@@ -216,22 +210,22 @@ function stopAll() {
   if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
   V.pause(); V.removeAttribute('src'); V.load(); V.hidden = true;
   F.src = 'about:blank'; F.hidden = true; IMG.hidden = true; IMG.removeAttribute('src'); LINK.hidden = true;
-  document.querySelector('#gest').classList.remove('on'); document.querySelector('#empty').hidden = true; document.querySelector('#hint').hidden = true;
+  $('#gest').classList.remove('on'); $('#empty').hidden = true; $('#hint').hidden = true;
 }
 async function play(i, opts = {}) {
   if (i < 0 || i >= view.length) return;
   cur = i; const r = view[i]; window.__curId = r.id; const res = resolve(r);
   stopAll();
-  document.querySelector('#nowtitle').textContent = r.title; document.querySelector('#nowsrc').textContent = r.source;
-  const st = document.querySelector('#nowstate'); st.className = 'state ' + (STATE_CLASS[res.label] || ''); st.textContent = res.label;
-  document.querySelector('#nowvia').textContent = res.via || '';
-  const open = document.querySelector('#open'); open.href = r.url;
-  document.querySelector('#linkopen').href = r.url; document.querySelector('#altmenu').hidden = true;
+  $('#nowtitle').textContent = r.title; $('#nowsrc').textContent = r.source;
+  const st = $('#nowstate'); st.className = 'state ' + (STATE_CLASS[res.label] || ''); st.textContent = res.label;
+  $('#nowvia').textContent = res.via || '';
+  const open = $('#open'); open.href = r.url;
+  $('#linkopen').href = r.url; $('#altmenu').hidden = true;
   document.querySelectorAll('.card.cur').forEach((c) => c.classList.remove('cur'));
   document.querySelectorAll(`.card[data-id="${CSS.escape(r.id)}"]`).forEach((c) => c.classList.add('cur'));
   const c = document.querySelector(`#rail .card[data-id="${CSS.escape(r.id)}"]`); if (c) c.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   if (res.kind === 'video' || res.kind === 'hls') {
-    V.hidden = false; document.querySelector('#gest').classList.add('on);
+    V.hidden = false; $('#gest').classList.add('on');
     if (res.kind === 'hls' && !V.canPlayType('application/vnd.apple.mpegurl')) {
       try { const H = await loadHls(); if (H && H.isSupported()) { hls = new H({ enableWorker: true }); hls.loadSource(res.src); hls.attachMedia(V); } else V.src = res.src; }
       catch (e) { V.src = res.src; }
@@ -241,7 +235,7 @@ async function play(i, opts = {}) {
     IMG.hidden = false; IMG.src = res.src;
   } else if (res.kind === 'iframe') {
     F.hidden = false; F.src = res.src;
-    const h = document.querySelector('#hint'); h.hidden = false;
+    const h = $('#hint'); h.hidden = false;
     h.textContent = res.attempt ? 'Trying this page in a frame. If it stays blank, the site refuses framing — use ↗ Open source or ⇄ Find elsewhere.'
       : 'Embedded player. If the embed shows an error or stays blank, use ↗ Open source or ⇄ Find elsewhere.';
   } else { LINK.hidden = false; }
@@ -263,7 +257,7 @@ V.addEventListener('timeupdate', () => {
   updatePos();
 });
 V.addEventListener('ended', () => { const r = view[cur]; if (r) LS.set('pos:' + r.id, null); next(); });
-V.addEventListener('loadeddata', async () => {
+V.addEventListener('loadeddata', async () => {   // capture a thumbnail from the main player when possible
   const r = view[cur]; if (!r) return; const have = await thumbGet(r.id).catch(() => null); if (have && have.full) return;
   if (resolve(r).kind !== 'video') return;
   const got = await grab(resolve(r).src); if (got) { await thumbPut(r.id, got).catch(() => {});
@@ -275,7 +269,7 @@ const fmt = (s) => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math
 
 // double-tap ±10s on the video (single tap toggles play/pause)
 (() => {
-  const g = document.querySelector('#gest'); let last = 0, timer = 0;
+  const g = $('#gest'); let last = 0, timer = 0;
   g.addEventListener('pointerup', (e) => {
     const now = Date.now(), rect = g.getBoundingClientRect(), x = (e.clientX - rect.left) / rect.width;
     if (now - last < 300) {
@@ -288,9 +282,9 @@ const fmt = (s) => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math
 })();
 function seek(d, side) {
   if (!V.duration) return; V.currentTime = Math.max(0, Math.min(V.duration - 0.1, V.currentTime + d));
-  const r = document.querySelector('.rip.' + (side || (d < 0 ? 'l' : 'r')); if (r) { r.classList.add('show'); setTimeout(() => r.classList.remove('show'), 450); }
+  const r = document.querySelector('.rip.' + (side || (d < 0 ? 'l' : 'r'))); if (r) { r.classList.add('show'); setTimeout(() => r.classList.remove('show'), 450); }
 }
-function toggleFs() { const s = document.querySelector('#screen'); if (document.fullscreenElement) document.exitFullscreen(); else (s.requestFullscreen || s.webkitRequestFullscreen || (() => {})).call(s); }
+function toggleFs() { const s = $('#screen'); if (document.fullscreenElement) document.exitFullscreen(); else (s.requestFullscreen || s.webkitRequestFullscreen || (() => {})).call(s); }
 
 // Media Session (lock screen / notification controls)
 function setSession(r, res) {
@@ -298,5 +292,93 @@ function setSession(r, res) {
   const art = r.thumb || res.thumb;
   try {
     navigator.mediaSession.metadata = new MediaMetadata({ title: r.title, artist: r.source, album: 'Live Viewer', artwork: art ? [{ src: art, sizes: '512x512' }] : [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }] });
-    thumbGet(r.id).then((t) => { if (t && t.full && view[cur] === r) navigator.mediaSession.metadata.artwork = [{ src: t.full, sizes: '320x180', type: 'image/jpeg' }] }).catch(() => {});
+    thumbGet(r.id).then((t) => { if (t && t.full && view[cur] === r) navigator.mediaSession.metadata.artwork = [{ src: t.full, sizes: '320x180', type: 'image/jpeg' }]; }).catch(() => {});
   } catch (e) {}
+  const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch (e) {} };
+  set('play', () => V.play()); set('pause', () => V.pause()); set('stop', () => V.pause());
+  set('previoustrack', prev); set('nexttrack', next);
+  set('seekbackward', (d) => seek(-(d.seekOffset || 10))); set('seekforward', (d) => seek(d.seekOffset || 10));
+  set('seekto', (d) => { if (d.fastSeek && 'fastSeek' in V) V.fastSeek(d.seekTime); else V.currentTime = d.seekTime; updatePos(); });
+}
+function updatePos() {
+  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || !V.duration || !isFinite(V.duration)) return;
+  try { navigator.mediaSession.setPositionState({ duration: V.duration, playbackRate: V.playbackRate, position: Math.min(V.currentTime, V.duration) }); } catch (e) {}
+}
+
+/* ---------------- voice (tap-to-talk, en-AU) + spoken feedback ---------------- */
+let speakOn = LS.get('speak', false);
+function paintSpeak() { const b = $('#speak'); b.textContent = speakOn ? '🔊' : '🔇'; b.setAttribute('aria-pressed', String(speakOn)); b.title = 'Spoken feedback (' + (speakOn ? 'on' : 'off') + ')'; }
+function say(t) {
+  if (!speakOn || !('speechSynthesis' in window)) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'en-AU';
+    const v = speechSynthesis.getVoices().find((x) => x.lang === 'en-AU'); if (v) u.voice = v; speechSynthesis.speak(u); } catch (e) {}
+}
+export function command(text) {
+  const t = String(text || '').trim().toLowerCase().replace(/[.!?]+$/, '');
+  let m;
+  if (!t) return 'none';
+  if (/^(next|skip|next one|play next)$/.test(t)) { next(); return 'next'; }
+  if (/^(previous|prev|back|go back|last one|play previous)$/.test(t)) { prev(); return 'previous'; }
+  if (/^(pause|stop)$/.test(t)) { V.pause(); return 'pause'; }
+  if (/^(play|resume|start)$/.test(t)) { V.play().catch(() => {}); return 'play'; }
+  if (/^(mute|unmute)$/.test(t)) { V.muted = !V.muted; return V.muted ? 'mute' : 'unmute'; }
+  if (/^(fullscreen|full screen|fs)$/.test(t)) { toggleFs(); return 'fullscreen'; }
+  if ((m = t.match(/^seek (?:to )?(\d+)/))) { V.currentTime = Number(m[1]); return 'seek'; }
+  if ((m = t.match(/^(?:go )?(forward|back|backward)(?: (\d+))?/))) { seek((m[1].startsWith('f') ? 1 : -1) * (Number(m[2]) || 10)); return 'seek'; }
+  if ((m = t.match(/^(?:search|find|play) (.+)/))) { $('#q').value = m[1]; render(); if (view.length) play(0); return 'search'; }
+  if ((m = t.match(/^filter (?:by |to )?(.+)/))) { srcFilter = m[1]; LS.set('src', srcFilter); render(); return 'filter'; }
+  return 'unknown';
+}
+
+/* ---------------- UI wiring ---------------- */
+$('#next').onclick = next; $('#prev').onclick = prev;
+$('#fs').onclick = toggleFs;
+$('#speak').onclick = () => { speakOn = !speakOn; LS.set('speak', speakOn); paintSpeak(); if (speakOn) say('Spoken feedback on'); };
+$('#q').oninput = () => { clearTimeout($('#q')._t); $('#q')._t = setTimeout(render, 120); };
+$('#clearq').onclick = () => { $('#q').value = ''; render(); };
+
+// library drawer
+$('#libbtn').onclick = () => { $('#drawer').hidden = !$('#drawer').hidden; if (!$('#drawer').hidden) $('#q').focus(); };
+$('#drawerClose').onclick = () => $('#drawer').hidden = true;
+$('#importFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const text = await f.text();
+  await ingest(parseCatalog(text), f.name);
+  e.target.value = '';
+};
+$('#pasteGo').onclick = async () => {
+  const text = $('#paste').value.trim(); if (!text) return;
+  await ingest(parseCatalog(text), 'pasted');
+  $('#paste').value = '';
+};
+$('#catLoad').onclick = async () => {
+  const url = $('#catUrl').value.trim(); if (!url) return;
+  try {
+    const r = await fetch(url, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    await ingest(parseCatalog(await r.text()), url);
+  } catch (e) { toast('Could not load catalog: ' + e.message); }
+};
+$('#clearLib').onclick = async () => { if (!confirm('Clear the whole library?')) return; await idbClear(); skipped = 0; LS.set('skipped', 0); await reload(); toast('Library cleared'); };
+$('#demoToggle').onclick = () => { showDemo = showDemo === true ? false : true; LS.set('demo', showDemo); render(); };
+
+// alt menu
+$('#alt').onclick = () => $('#altmenu').hidden = !$('#altmenu').hidden;
+$('#altmenu').onclick = (e) => {
+  const a = e.target.closest('a'); if (!a) return;
+  const r = view[cur]; if (!r) return;
+  const links = mirrorLinks(r);
+  a.href = links[a.dataset.k] || r.url;
+};
+
+// toast
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2800); }
+
+// hash catalog URL
+const hashCat = location.hash.match(/catalog=([^&]+)/); if (hashCat) { try { $('#catUrl').value = decodeURIComponent(hashCat[1]); } catch (e) {} }
+
+// boot
+(async () => {
+  paintSpeak(); await loadDemo(); await reload();
+  if (hashCat && $('#catUrl').value) $('#catLoad').click();
+})();
